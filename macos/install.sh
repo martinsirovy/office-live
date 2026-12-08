@@ -1,20 +1,23 @@
 #!/bin/bash
-# Office-Live – instalace MCP serveru word-live pro Claude Code na macOS (živé úpravy dokumentů ve Wordu)
+# Office-Live – instalace MCP serverů word-live, excel-live a ppt-live pro Claude Code na macOS
+# (živé úpravy dokumentů ve Wordu, sešitů v Excelu a prezentací v PowerPointu)
 #
 # Použití (Terminál):  bash ~/Downloads/office-live-macos/install.sh [--no-claude-md] [--python /cesta/python3]
 #                                                               [--user-name "Jméno Příjmení"] [--server-only]
 #                                                               [--server-key "ssh-ed25519 AAAA… server"]
 #   --server-only: jen server pro vzdálený Claude Code (přes SSH) – bez registrace, CLAUDE.md a ikony
 #   --server-key:  varianta „server volá tento počítač“: klíč serveru se zapíše do ~/.ssh/authorized_keys
-#                  omezený na command="…server_mac.py",restrict (server tu nic jiného nespustí);
+#                  omezený na command="…ol_ssh.sh",restrict – rozcestník spustí jen server word-live,
+#                  excel-live nebo ppt-live (podle slova excel / ppt v příkazu SSH), nic jiného;
 #                  opačná varianta „tento počítač otevře tunel na server“ je v menu ikony (Kde běží Claude Code)
 #
 # Co udělá:
 #   1. najde Python 3.10+ (Homebrew / python.org),
 #   2. vytvoří virtuální prostředí ~/.claude/tools/office-live/venv a nainstaluje balíček mcp 2.x,
-#   3. zkopíruje server do ~/.claude/tools/office-live/ (z dřívější word-live převezme nastavení),
-#   4. zaregistruje ho v ~/.claude.json (uživatelská úroveň, všechny projekty; předtím záloha),
-#   5. ověří, že server naběhne (macOS se může zeptat na povolení ovládat Microsoft Word),
+#   3. zkopíruje servery do ~/.claude/tools/office-live/ (z dřívější word-live převezme nastavení),
+#   4. zaregistruje je v ~/.claude.json (uživatelská úroveň, všechny projekty; excel-live / ppt-live jen když
+#      najde Excel / PowerPoint),
+#   5. ověří, že servery naběhnou (macOS se může zeptat na povolení ovládat Word / Excel / PowerPoint),
 #   6. vypíše jméno agenta ve Wordu: Claude + iniciály (např. ClaudeMS); jméno bere z účtu macOS,
 #      jiné lze zadat --user-name "Jméno Příjmení" (uloží se do config.json),
 #   7. doplní / aktualizuje pokyn v ~/.claude/CLAUDE.md (vypnout: --no-claude-md),
@@ -54,6 +57,14 @@ done
 c_ok()   { printf '   \033[32mOK\033[0m  %s\n' "$1"; }
 c_warn() { printf '   \033[33m!\033[0m   %s\n' "$1"; }
 step()   { printf '\n\033[36m== %s\033[0m\n' "$1"; }
+selftest_others() {  # excel-live / ppt-live: neběžící aplikace instalaci nezastaví (selftest jen upozorní)
+  if [ -d "/Applications/Microsoft Excel.app" ]; then
+    "$VPY" "$DEST/selftest.py" "$VPY" "$DEST/excel_server_mac.py" || c_warn "excel-live se nespustil – viz chyba výše"
+  fi
+  if [ -d "/Applications/Microsoft PowerPoint.app" ]; then
+    "$VPY" "$DEST/selftest.py" "$VPY" "$DEST/ppt_server_mac.py" || c_warn "ppt-live se nespustil – viz chyba výše"
+  fi
+}
 
 step "Kontrola prostředí"
 [ "$(uname)" = "Darwin" ] || { echo "Tento instalátor je pro macOS. Ve Windows použijte install.cmd."; exit 1; }
@@ -96,10 +107,10 @@ pkill -f "office_live_tray.py" 2>/dev/null || true
 launchctl unload "$TH/Library/LaunchAgents/cz.zcu.word-live.plist" 2>/dev/null || true
 rm -f "$TH/Library/LaunchAgents/cz.zcu.word-live.plist"
 if [ -f "$OLD/config.json" ] && [ ! -f "$DEST/config.json" ]; then cp "$OLD/config.json" "$DEST/config.json"; fi
-for f in server_mac.py office_live_tray.py README.md selftest.py selftest_mac.py register.py uninstall.sh claude-md-snippet.md; do
+for f in server_mac.py excel_server_mac.py ppt_server_mac.py ol_ssh.sh office_live_tray.py README.md selftest.py selftest_mac.py register.py uninstall.sh claude-md-snippet.md; do
   cp "$(src "$f")" "$DEST/$f"
 done
-chmod +x "$DEST/uninstall.sh"
+chmod +x "$DEST/uninstall.sh" "$DEST/ol_ssh.sh"
 printf '#!/bin/bash\nnohup "%s" "%s" >/dev/null 2>&1 &\n' "$VPY" "$DEST/office_live_tray.py" > "$DEST/Office-Live.command"
 chmod +x "$DEST/Office-Live.command"
 c_ok "$DEST"
@@ -112,6 +123,12 @@ if [ -f "$AK" ] && grep -q "/.claude/tools/word-live/" "$AK"; then
   sed -i '' 's#/\.claude/tools/word-live/#/.claude/tools/office-live/#g' "$AK"
   c_ok "$AK: vynucený příkaz přepnut z word-live na office-live (záloha .bak-officelive)"
 fi
+# Klíč omezený jen na server_mac.py (do 2.3.1) → rozcestník ol_ssh.sh, ať týž klíč obslouží i Excel a PowerPoint
+if [ -f "$AK" ] && grep -qE 'command="[^ ]*office-live/(venv/bin/python[^ ]* )?[^ ]*office-live/server_mac\.py' "$AK"; then
+  cp "$AK" "$AK.bak-olssh"
+  sed -E -i '' 's#command="([^"\\]|\\")*office-live/server_mac\.py([^"\\]|\\")*"#command="\\"'"$DEST"'/ol_ssh.sh\\""#' "$AK"
+  c_ok "$AK: vynucený příkaz přepnut na rozcestník ol_ssh.sh – Word, Excel i PowerPoint (záloha .bak-olssh)"
+fi
 if [ -n "$SERVER_KEY" ]; then
   step "Přístup ze serveru: server volá tento počítač"
   case "$SERVER_KEY" in ssh-*|ecdsa-*|sk-*) ;; *) echo "--server-key nevypadá jako veřejný klíč SSH"; exit 2 ;; esac
@@ -119,21 +136,24 @@ if [ -n "$SERVER_KEY" ]; then
   mkdir -p "$TH/.ssh" && chmod 700 "$TH/.ssh"
   touch "$AK" && cp "$AK" "$AK.bak-officelive"
   grep -v -F "$BODY" "$AK.bak-officelive" > "$AK" || true
-  printf 'command="\\"%s\\" \\"%s\\"",restrict %s\n' "$VPY" "$DEST/server_mac.py" "$SERVER_KEY" >> "$AK"
+  printf 'command="\\"%s\\"",restrict %s\n' "$DEST/ol_ssh.sh" "$SERVER_KEY" >> "$AK"
   chmod 600 "$AK"
-  c_ok "klíč serveru zapsán do $AK (smí spustit jen server_mac.py)"
+  c_ok "klíč serveru zapsán do $AK (smí spustit jen servery Office-Live přes ol_ssh.sh)"
   if ! systemsetup -getremotelogin 2>/dev/null | grep -qi "on"; then
     c_warn "zapněte Vzdálené přihlášení: Nastavení systému → Obecné → Sdílení → Vzdálené přihlášení"
   fi
   SFX="$(hostname -s | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g')"
   echo "   Na serveru zaregistrujte (adresu případně upravte, např. jméno v Tailscale):"
   echo "     claude mcp add-json -s user word-live-$SFX '{\"command\":\"ssh\",\"args\":[\"-T\",\"-o\",\"BatchMode=yes\",\"$(whoami)@$(hostname -s)\"]}'"
+  echo "     claude mcp add-json -s user excel-live-$SFX '{\"command\":\"ssh\",\"args\":[\"-T\",\"-o\",\"BatchMode=yes\",\"$(whoami)@$(hostname -s)\",\"excel\"]}'"
+  echo "     claude mcp add-json -s user ppt-live-$SFX '{\"command\":\"ssh\",\"args\":[\"-T\",\"-o\",\"BatchMode=yes\",\"$(whoami)@$(hostname -s)\",\"ppt\"]}'"
 fi
 
 if [ "$SERVER_ONLY" = "1" ]; then
   # Claude Code běží jinde (hub) a server spouští přes SSH – tady jen ověřit, že naběhne a vidí Word
   step "Ověření (jen server, Claude Code běží na jiném stroji)"
   "$VPY" "$DEST/selftest.py" "$VPY" "$DEST/server_mac.py" || { echo "Server se nespustil – viz chyba výše."; exit 1; }
+  selftest_others
   printf '\n\033[32mHotovo.\033[0m Server je v %s, spouští ho vzdálený Claude Code přes SSH.\n' "$DEST"
   exit 0
 fi
@@ -142,28 +162,37 @@ step "Registrace v Claude Code"
 # Přednostně přes `claude mcp`: ~/.claude.json si drží v paměti i běžící Claude Code / aplikace Claude
 # a při dalším zápisu by přímou úpravu souboru přepsal (registrace by tiše zmizela).
 CC="$(command -v claude || true)"
-if [ -n "$CC" ] && [ "$TH" = "$HOME" ]; then
-  "$CC" mcp remove --scope user word-live >/dev/null 2>&1 || true
-  JSON="$("$VPY" -c 'import json,sys; print(json.dumps({"type": "stdio", "command": sys.argv[1], "args": [sys.argv[2]], "env": {"PYTHONIOENCODING": "utf-8"}}))' "$VPY" "$DEST/server_mac.py")"
-  if "$CC" mcp add-json --scope user word-live "$JSON" >/dev/null; then
-    c_ok "zaregistrováno přes claude mcp (uživatelská úroveň)"
+register() {  # register <jméno> <soubor serveru>
+  if [ -n "$CC" ] && [ "$TH" = "$HOME" ]; then
+    "$CC" mcp remove --scope user "$1" >/dev/null 2>&1 || true
+    JSON="$("$VPY" -c 'import json,sys; print(json.dumps({"type": "stdio", "command": sys.argv[1], "args": [sys.argv[2]], "env": {"PYTHONIOENCODING": "utf-8"}}))' "$VPY" "$DEST/$2")"
+    if "$CC" mcp add-json --scope user "$1" "$JSON" >/dev/null; then
+      c_ok "$1 zaregistrován přes claude mcp (uživatelská úroveň)"
+    else
+      c_warn "claude mcp add-json selhal – zapisuji $1 přímo do ~/.claude.json"
+      "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/$2" "$1"
+    fi
   else
-    c_warn "claude mcp add-json selhal – zapisuji přímo do ~/.claude.json"
-    "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+    "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/$2" "$1"
+    c_warn "zapsáno přímo do ~/.claude.json – pokud běží aplikace Claude, ukončete ji a spusťte instalaci znovu"
   fi
-else
-  "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
-  c_warn "zapsáno přímo do ~/.claude.json – pokud běží aplikace Claude, ukončete ji a spusťte instalaci znovu"
-fi
+}
+register word-live server_mac.py
+HAS_EXCEL=0; HAS_PPT=0
+[ -d "/Applications/Microsoft Excel.app" ] && HAS_EXCEL=1 && register excel-live excel_server_mac.py
+[ -d "/Applications/Microsoft PowerPoint.app" ] && HAS_PPT=1 && register ppt-live ppt_server_mac.py
 
 step "Ověření"
-echo "   (macOS se může zeptat, zda Terminál smí ovládat Microsoft Word – povolte)"
+echo "   (macOS se může zeptat, zda Terminál smí ovládat Microsoft Word / Excel / PowerPoint – povolte)"
 "$VPY" "$DEST/selftest.py" "$VPY" "$DEST/server_mac.py" || { echo "Server se nespustil – viz chyba výše."; exit 1; }
+selftest_others
 
 step "OpenAI Codex (volitelně)"
 CODEX_BIN="$("$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import office_live_tray as T; print(T.find_codex() or "")' "$DEST")"
 if [ -n "$CODEX_BIN" ]; then
   "$VPY" "$DEST/register.py" codex "$TH/.codex/config.toml" "$VPY" "$DEST/server_mac.py" word-live
+  [ "$HAS_EXCEL" = "1" ] && "$VPY" "$DEST/register.py" codex "$TH/.codex/config.toml" "$VPY" "$DEST/excel_server_mac.py" excel-live
+  [ "$HAS_PPT" = "1" ] && "$VPY" "$DEST/register.py" codex "$TH/.codex/config.toml" "$VPY" "$DEST/ppt_server_mac.py" ppt-live
   if [ "$ADD_MD" = "1" ]; then "$VPY" "$DEST/register.py" md "$TH/.codex/AGENTS.md" "$(src claude-md-snippet.md)"; fi
   if [ -z "$(command -v claude || true)" ]; then
     "$VPY" -c 'import json,os,sys; p=sys.argv[1]; c=json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}; c.setdefault("agent","codex"); json.dump(c, open(p,"w",encoding="utf-8"), ensure_ascii=False, indent=1)' "$DEST/config.json"

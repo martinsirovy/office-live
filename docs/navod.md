@@ -252,15 +252,17 @@ server nepotřebuje žádný přístup.
   vypíše). Na počítači musí běžet SSH server (Nastavení → Volitelné funkce → Server OpenSSH) a uživatel musí být
   přihlášený.
 - **macOS:** `install.sh --server-key "ssh-ed25519 AAAA… server"` (lze s `--server-only`); klíč se omezí na
-  `server_mac.py`. Zapněte *Nastavení systému → Obecné → Sdílení → Vzdálené přihlášení*.
+  rozcestník `ol_ssh.sh`, který podle posledního argumentu `ssh` spustí word-live (bez argumentu), excel-live
+  (`excel`) nebo ppt-live (`ppt`) – nic jiného. Dřívější klíč omezený na `server_mac.py` instalátor na rozcestník
+  přepne (záloha `.bak-olssh`). Zapněte *Nastavení systému → Obecné → Sdílení → Vzdálené přihlášení*.
 - **Na serveru** instalátor vypíše příkazy k registraci, např.
   `claude mcp add-json -s user word-live-pc '{"command":"ssh","args":["-T","-o","BatchMode=yes","jan@pc","word"]}'`
-  (Windows i `excel-live-pc` s posledním argumentem `excel`).
+  (a `excel-live-pc` / `ppt-live-pc` s posledním argumentem `excel` / `ppt` – Windows i macOS).
 - Dřívější omezené klíče s cestou `…/tools/word-live/…` instalátor přepne na `…/tools/office-live/…` (záloha
   `.bak-officelive`) – stará složka se při instalaci maže a přístup by jinak přestal fungovat.
 
-## Excel – excel-live (Windows, od 1.8.0; v ikoně od 2.0)
-Instalátor pro Windows nainstaluje i server **excel-live** (když najde Excel). Claude Code pak pracuje i se
+## Excel – excel-live (Windows od 1.8.0, v ikoně od 2.0; macOS)
+Instalátor pro Windows i macOS nainstaluje i server **excel-live** (když najde Excel). Claude Code pak pracuje i se
 sešity otevřenými v Excelu – změny se objeví hned v okně, sešit se neukládá bez pokynu. Příklady:
 - *„Co je v otevřeném sešitu? Shrň listy a tabulky.“*
 - *„Do listu Rozpočet doplň řádek Cestovné 12 000 a uprav součet.“*
@@ -282,11 +284,16 @@ Rozdíly proti Wordu (dané Excelem):
   (od 2.0) – stačí komentář u buňky, např. „@Claude doplň do řádku 5 součet“; agent odpoví do vlákna ✅.
 - Když v Excelu právě editujete buňku nebo je otevřený dialog, Excel příkazy odmítá – server chvíli čeká a pak
   ohlásí „dokončete úpravu buňky (Enter / Esc)“.
-- *Pozastavit všechny úpravy* v ikoně Office-Live platí i pro Excel. Mac verze excel-live zatím není.
+- *Pozastavit všechny úpravy* v ikoně Office-Live platí i pro Excel.
+- **macOS** (`excel_server_mac.py`, AppleScript; stejné nástroje): moderní komentáře (vlákna) AppleScript Excelu
+  nezpřístupňuje – server pracuje s **poznámkami**, odpověď agenta připíše do poznámky na nový řádek
+  „↳ ✅ ClaudeMS: …“ a úkoly (`@Claude …`) hledá v poznámkách. Chybové hodnoty vzorců pozná, ale ne jejich druh
+  (vrací `#ERROR!`). Ikona Office-Live na Macu zatím hlídá jen Word – úkoly v Excelu zpracuje agent na pokyn
+  („zpracuj komentáře v sešitu“).
 - V menu ikony **Aplikace** zapnete / vypnete hlídání Wordu, Excelu a PowerPointu zvlášť (nastavení `"apps"` v config.json).
 
-## PowerPoint – ppt-live (Windows, od 2.3.0)
-Instalátor pro Windows nainstaluje i server **ppt-live** (když najde PowerPoint). Claude Code pak pracuje i s
+## PowerPoint – ppt-live (Windows od 2.3.0; macOS)
+Instalátor pro Windows i macOS nainstaluje i server **ppt-live** (když najde PowerPoint). Claude Code pak pracuje i s
 prezentacemi otevřenými v PowerPointu – změny se objeví hned v okně, prezentace se neukládá bez pokynu. Příklady:
 - *„Shrň otevřenou prezentaci po snímcích.“*
 - *„Za snímek 3 přidej snímek Harmonogram se čtyřmi body a doplň poznámky řečníka.“*
@@ -307,7 +314,13 @@ Rozdíly proti Wordu (dané PowerPointem):
   (`@Claude …`) **zpracuje ikona Office-Live sama** – stačí komentář na snímku, např. „@Claude zkrať odrážky“.
 - Neuložená prezentace mění v PowerPointu název podle nadpisu prvního snímku – agent ji proto adresuje cestou
   (`Presentation1` …). Obrázky, grafy a animace agent čte jen jako typ tvaru a neupravuje je.
-- *Pozastavit všechny úpravy* v ikoně platí i pro PowerPoint. Mac verze ppt-live zatím není.
+- *Pozastavit všechny úpravy* v ikoně platí i pro PowerPoint.
+- **macOS** (`ppt_server_mac.py`, AppleScript): stejné nástroje kromě komentářů a úkolů (`ppt_*_comment(s)`,
+  `ppt_list_tasks`) – komentáře AppleScript PowerPointu nezpřístupňuje. Tvary nemají id (adresujte pořadím nebo
+  názvem), `ppt_add_slide` bere vestavěná rozložení (Úvodní snímek, Nadpis a obsah, Záhlaví oddílu, Dva obsahy,
+  Porovnání, Pouze nadpis, Prázdný …; vlastní rozložení předlohy AppleScript nevypíše). Smazaný snímek vrátí
+  `ppt_undo_last` jako nový snímek se stejným rozložením, texty zástupných symbolů a poznámkami – obrázky, grafy
+  a volné tvary ne (server na to při mazání upozorní).
 
 ## Bezpečnost a chování
 - Úpravy jsou **sledované změny s autorem `Claude<iniciály>`** – ve Wordu je přijmete nebo odmítnete.

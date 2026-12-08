@@ -27,10 +27,10 @@
 - Když server hlásí „Office-Live je pozastavený“, uživatel úpravy zastavil v ikoně – nic neupravuj a řekni mu to.
 - Před úpravou si načti osnovu / odstavce (indexy se po vložení či smazání posouvají).
 - Na macOS je odpověď na komentář nový komentář „↳ …“ a vyřešení udělá uživatel.
-- **Excel (Windows, server `excel-live`, nástroje `excel_*`):** sešity otevřené v Excelu čti `excel_overview` /
+- **Excel (Windows i macOS, server `excel-live`, nástroje `excel_*`; na macOS komentáře = poznámky, odpověď = řádek „↳ …“):** sešity otevřené v Excelu čti `excel_overview` /
   `excel_read`, zapisuj `excel_write` (vzorce anglicky, s čárkou; dosavadní hodnoty předej v `expect`). Excel nemá
   sledované změny – každá úprava se zapíše do listu ClaudeLog a vrátí ji `excel_undo_last`. Úkoly v komentářích
   (`excel_list_tasks`) mají stejná pravidla jako ve Wordu; odpovědi agenta podepisuje text „ClaudeXY:“.
-- **PowerPoint (Windows, server `ppt-live`, nástroje `ppt_*`):** prezentace čti `ppt_overview` / `ppt_read_slide`,
+- **PowerPoint (Windows i macOS, server `ppt-live`, nástroje `ppt_*`; na macOS bez komentářů, tvary bez id):** prezentace čti `ppt_overview` / `ppt_read_slide`,
   upravuj `ppt_set_text` (odstavce na řádcích, odrážky tabulátory; dosavadní text v `expect`), `ppt_add_slide` aj.
   PowerPoint nemá sledované změny – úpravy jdou do logu a vrátí je `ppt_undo_last`. Prezentaci adresuj cestou.
