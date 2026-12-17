@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.3.2"
+__version__ = "2.3.3"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -918,13 +918,13 @@ class Watcher:
         """Je zpráva s úkolem odeslaná? Word přes COM rozepsaný komentář od odeslaného nerozliší (text
         konceptu je v dokumentu hned, jak se píše), proto: (1) stejné znění aspoň ve dvou kolech hlídání
         (settle_seconds), (2) když má uživatel kurzor v kartě komentáře (`typing`), čekat, dokud ji neopustí
-        (odeslání + klik do textu / Esc), nejdéle typing_idle_seconds od poslední změny textu komentářů."""
+        (odeslání + klik do textu / Esc), nejdéle typing_idle_seconds (15 s) od poslední změny textu komentářů."""
         first = self.seen.setdefault(k, now)
         if now - first < float(config().get("settle_seconds", 3)):
             return False
         if t.get("typing"):
             changed = self.comments_changed.get(t["path"], (None, first))[1]
-            if now - max(changed, first) < float(config().get("typing_idle_seconds", 30)):
+            if now - max(changed, first) < float(config().get("typing_idle_seconds", 15)):
                 return False
         return True
 

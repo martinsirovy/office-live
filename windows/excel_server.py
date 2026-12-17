@@ -28,7 +28,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.2"
+__version__ = "2.3.3"
 LOG_SHEET = "ClaudeLog"
 LOG_HEAD = ["Čas", "Agent", "Akce", "List", "Oblast", "Popis", "Stav", "Data (pro vrácení)"]
 MAX_JSON = 30000          # limit textu v buňce Excelu je 32 767 znaků

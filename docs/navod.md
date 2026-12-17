@@ -11,7 +11,7 @@ nebo v jiné relaci; server hlásí svou verzi; samooprava mezipaměti gen_py po
 Macu, který shazoval Word) 2026-12-04, **2.3.0** (PowerPoint – ppt-live: čtení a úpravy snímků, textů, tabulek a
 poznámek s logem změn a vrácením, úkoly v komentářích v ikoně Office-Live) 2026-12-04, 2.3.1 (ikona spuštěná
 instalátorem nebo z Claude Code se přesune mimo spouštějící aplikaci – dřív ji ukončila aktualizace aplikace Claude;
-server-errors.log bez běžných hlášek „aplikace neběží“ a nejvýš 5 MB) 2026-12-07, 2.3.2 (úkol z komentáře až po odeslání – ne při psaní; vlákno se sleduje bez nutnosti psát @Claude; srozumitelná chyba, když Claude Code není přihlášený) 2026-12-17.
+server-errors.log bez běžných hlášek „aplikace neběží“ a nejvýš 5 MB) 2026-12-07, 2.3.2 (úkol z komentáře až po odeslání – ne při psaní; vlákno se sleduje bez nutnosti psát @Claude; srozumitelná chyba, když Claude Code není přihlášený) 2026-12-17, 2.3.3 (čekání na dopsání komentáře zkráceno na 15 s; úkol se převezme i když Word v rozepsaném komentáři dočasně vloží skrytý řídicí znak) 2026-12-17.
 
 Zdrojový kód: https://github.com/martinsirovy/office-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/office-live/releases/latest) (zipy pro Windows a Mac).
@@ -121,7 +121,7 @@ vidět, čí agent co změnil, platí **pravidlo pro jména agentů**:
 2. **Ikona Office-Live** (oznamovací oblast vpravo dole / lišta nabídek na Macu) komentář do ~15 s po
    **odeslání** najde, odpoví do vlákna *„⏳ ClaudeMS: přebírám úkol“* a spustí Claude Code na pozadí.
    Rozepsaný komentář nebere: Word přes COM koncept od odeslaného komentáře nerozliší, proto ikona čeká,
-   dokud je kurzor v komentáři – po dopsání **klikněte do textu dokumentu**; jinak se úkol převezme 30 s po
+   dokud je kurzor v komentáři – po dopsání **klikněte do textu dokumentu**; jinak se úkol převezme 15 s po
    posledním napsaném znaku. Moderní komentáře (Microsoft 365) se odesílají Ctrl+Enter / šipkou; klasické
    (např. Office LTSC 2021/2024) žádné odeslání nemají – text se ukládá rovnou, Enter jen zalomí řádek a Esc
    v podokně Komentáře kurzor nevrátí, proto klik do textu.
@@ -179,7 +179,7 @@ a externí partneři) přenáší z pošty a souborů jen to, co úkol vyžaduje
 agent pracovat se vším, k čemu máte přístup vy – úkoly od kolegů proto schvalujte s rozmyslem.
 
 Nastavení v `config.json` (složka serveru): `"poll_seconds"` (výchozí 5), `"task_timeout_min"` (20),
-`"settle_seconds"` (3 – jak dlouho musí být zpráva beze změny), `"typing_idle_seconds"` (30 – nejdéle čekat
+`"settle_seconds"` (3 – jak dlouho musí být zpráva beze změny), `"typing_idle_seconds"` (15 – nejdéle čekat
 na opuštění karty komentáře), `"model"`, `"watch": false` (komentáře nehlídat; nastavuje menu *Úkoly z komentářů*), `"cursor": false` (nepřesouvat kurzor),
 `"owner_aliases": ["Jiný tvar mého jména"]`, `"early_binding": false` (vypnout předkompilované COM rozhraní,
 kdyby dělalo potíže), `"screen_freeze": true` (během úpravy nepřekreslovat – u malých úprav pomalejší).

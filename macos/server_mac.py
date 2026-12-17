@@ -30,7 +30,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.2"
+__version__ = "2.3.3"
 MAX_TEXT = 4000
 TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
@@ -467,7 +467,8 @@ def _task_state(msgs: list[dict], agent: str, owner: str):
 
 
 def _norm_text(t: str) -> str:
-    return re.sub(r"\s+", " ", _clean(t)).strip()
+    # řídicí znaky (např. \x05 – značka odkazu, kterou Word dočasně vloží do rozepsaného komentáře) neporovnávat
+    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x08\x0e-\x1f]", "", _clean(t))).strip()
 
 
 def _check_expect(actual: str, expect: str, where: str):
