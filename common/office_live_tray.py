@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.3.1"
+__version__ = "2.3.3"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -723,6 +723,9 @@ class Watcher:
         self.busy = ""                # proč nejde úkol převzít (např. kurzor v kartě komentáře)
         self.docs_checked = 0.0       # kdy naposledy proběhl (dražší) výpis dokumentů
         self.handled: set = set()
+        self.seen: dict = {}          # klíč úkolu → kdy ho ikona poprvé viděla v tomto znění (odeslaný komentář)
+        self.comments_changed: dict = {}  # dokument → (délka textu komentářů, kdy se naposledy změnila)
+        self.typing = False           # úkol čeká, až uživatel dopíše / odešle komentář
         self.stop = threading.Event()
         self.kick = threading.Event()
         self.icon = None
@@ -856,8 +859,20 @@ class Watcher:
                 self.agent = t["agent"]
                 break
         self.busy = ""
+        now = time.time()
+        for t in tasks:  # kdy se naposledy změnil text komentářů dokumentu (uživatel píše)
+            if "comments_len" in t:
+                prev = self.comments_changed.get(t["path"])
+                if not prev or prev[0] != t["comments_len"]:
+                    self.comments_changed[t["path"]] = (t["comments_len"], now)
+        keys = {self.key(t) for t in tasks}
+        self.seen = {k: v for k, v in self.seen.items() if k in keys}
+        self.typing = False
         for t in tasks:
             k = self.key(t)
+            if t["status"] in ("needs_approval", "new") and k not in self.handled and not self.sent(t, k, now):
+                self.typing = True  # komentář se ještě píše – reagovat až po odeslání
+                continue
             if t["status"] == "needs_approval" and k not in self.handled:
                 try:
                     self.reply(t, f"✋ {t['agent']}: úkol od {t['requested_by']} čeká na schválení – "
@@ -885,6 +900,9 @@ class Watcher:
         if self.running:
             t = self.running["task"]
             self.level, self.status = "working", f"{t['agent']} pracuje: {t['doc']} – {t['request'][:60]}"
+        elif self.typing:
+            self.level = "waiting"
+            self.status = "čekám, až komentář dopíšete a odešlete (nebo kliknete do textu)"
         else:
             act = self.other_activity()
             if act:
@@ -895,6 +913,20 @@ class Watcher:
                 counts = " + ".join(f"{self.ncounts.get(a, 0)} {DOC_UNIT[a]}"
                                     for a, _, _ in APPS if app_on(a))
                 self.status = f"hlídám komentáře ({counts})" + (f" · {self.last_done}" if self.last_done else "")
+
+    def sent(self, t, k, now):
+        """Je zpráva s úkolem odeslaná? Word přes COM rozepsaný komentář od odeslaného nerozliší (text
+        konceptu je v dokumentu hned, jak se píše), proto: (1) stejné znění aspoň ve dvou kolech hlídání
+        (settle_seconds), (2) když má uživatel kurzor v kartě komentáře (`typing`), čekat, dokud ji neopustí
+        (odeslání + klik do textu / Esc), nejdéle typing_idle_seconds (15 s) od poslední změny textu komentářů."""
+        first = self.seen.setdefault(k, now)
+        if now - first < float(config().get("settle_seconds", 3)):
+            return False
+        if t.get("typing"):
+            changed = self.comments_changed.get(t["path"], (None, first))[1]
+            if now - max(changed, first) < float(config().get("typing_idle_seconds", 15)):
+                return False
+        return True
 
     def start_task(self, t):
         k = self.key(t)
@@ -1059,14 +1091,27 @@ class Watcher:
                 left = [x for x in self.conns["ppt"].call("ppt_list_tasks", presentation=t["path"])
                         if isinstance(x, dict) and (x["slide_id"], x["comment_text"]) == (t["slide_id"], t["comment_text"])
                         and x["status"] == "in_progress"]
-            else:
+            else:  # text komentáře se mohl po převzetí změnit (dopsání) – stačí číslo nebo začátek textu
+                head = t["comment_text"][:30]
                 left = [x for x in self.word.call("word_list_tasks", doc=t["path"])
-                        if isinstance(x, dict) and x["comment_text"] == t["comment_text"]
-                        and x["status"] == "in_progress"]
+                        if isinstance(x, dict) and x["status"] == "in_progress"
+                        and (x.get("comment") == t.get("comment") or x["comment_text"].startswith(head))]
         except Exception:
             left = []
+        out = ""
+        try:
+            with open(r["log"], encoding="utf-8", errors="replace") as f:
+                out = f.read()[-4000:]
+        except Exception:
+            pass
+        login = re.search(r"Not logged in|Please run /login|Invalid API key|OAuth token has expired", out)
+        if login and not left and r["proc"].returncode:
+            left = [t]  # agent se vůbec nespustil – odpověď ❌ i tak
         if left:  # agent neodpověděl ✅/❓/❌
-            why = r["reason"] or f"{dict(AGENTS_AI)[agent_ai()].split(' (')[0]} skončil s kódem {r['proc'].returncode}"
+            why = r["reason"] or (
+                "Claude Code na tomto počítači není přihlášený – v terminálu spusťte claude a zadejte /login"
+                if login else
+                f"{dict(AGENTS_AI)[agent_ai()].split(' (')[0]} skončil s kódem {r['proc'].returncode}")
             try:
                 kept = {"excel": "v logu ClaudeLog", "ppt": "v logu změn (lze vrátit ppt_undo_last)"}.get(
                     t.get("app"), "jako sledované změny")
