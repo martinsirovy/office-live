@@ -34,7 +34,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.1"
+__version__ = "2.3.3"
 MAX_LOG = 200
 US, RS, GS, FS = "\x1f", "\x1e", "\x1d", "\x1c"
 

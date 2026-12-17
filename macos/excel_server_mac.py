@@ -33,7 +33,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.1"
+__version__ = "2.3.3"
 LOG_SHEET = "ClaudeLog"
 LOG_HEAD = ["Čas", "Agent", "Akce", "List", "Oblast", "Popis", "Stav", "Data (pro vrácení)"]
 MAX_JSON = 30000
