@@ -121,8 +121,10 @@ vidět, čí agent co změnil, platí **pravidlo pro jména agentů**:
 2. **Ikona Office-Live** (oznamovací oblast vpravo dole / lišta nabídek na Macu) komentář do ~15 s po
    **odeslání** najde, odpoví do vlákna *„⏳ ClaudeMS: přebírám úkol“* a spustí Claude Code na pozadí.
    Rozepsaný komentář nebere: Word přes COM koncept od odeslaného komentáře nerozliší, proto ikona čeká,
-   dokud je kurzor v kartě komentáře – po odeslání klikněte do textu (nebo Esc); jinak se úkol převezme
-   30 s po posledním napsaném znaku.
+   dokud je kurzor v komentáři – po dopsání **klikněte do textu dokumentu**; jinak se úkol převezme 30 s po
+   posledním napsaném znaku. Moderní komentáře (Microsoft 365) se odesílají Ctrl+Enter / šipkou; klasické
+   (např. Office LTSC 2021/2024) žádné odeslání nemají – text se ukládá rovnou, Enter jen zalomí řádek a Esc
+   v podokně Komentáře kurzor nevrátí, proto klik do textu.
 3. Agent úkol provede jako sledované změny – smí upravit kteroukoli část dokumentu, kterou k úkolu uzná
    za vhodnou, pokud ji v komentáři nezakážete – a odpoví *„✅ ClaudeMS: co a kde změnil“*. Při
    nejasnostech odpoví *„❓ …“*, když úkol nejde splnit *„❌ …“*.
