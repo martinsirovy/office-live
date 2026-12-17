@@ -4,9 +4,9 @@ Claude Code čte a upravuje dokumenty **otevřené v Microsoft Wordu** – jako 
 `Claude<iniciály>` (např. ClaudeMS). Úkoly mu zadáte i **komentářem ve Wordu** (`@Claude zkrať tento odstavec`):
 ikona Office-Live ho převezme, agent ho provede a odpoví do vlákna komentáře.
 
-**Excel (Windows):** totéž pro sešity otevřené v Excelu (čtení, zápis hodnot a vzorců, úkoly v komentářích); Excel nemá sledované změny, proto každou úpravu agenta zapíše do listu `ClaudeLog` a umí ji vrátit. 
+**Excel (Windows, macOS):** totéž pro sešity otevřené v Excelu (čtení, zápis hodnot a vzorců, úkoly v komentářích); Excel nemá sledované změny, proto každou úpravu agenta zapíše do listu `ClaudeLog` a umí ji vrátit. 
 
-**PowerPoint (Windows, od 2.3):** prezentace otevřené v PowerPointu – čtení snímků, úpravy textů, tabulek a poznámek, nové / přesunuté / smazané snímky, úkoly v komentářích; každá úprava jde vrátit (log změn).
+**PowerPoint (Windows od 2.3, macOS bez komentářů):** prezentace otevřené v PowerPointu – čtení snímků, úpravy textů, tabulek a poznámek, nové / přesunuté / smazané snímky, úkoly v komentářích; každá úprava jde vrátit (log změn).
 
 Jedna ikona **Office-Live** hlídá Word, Excel i PowerPoint (dřív word-live – nastavení se při instalaci převezme).
 
@@ -42,7 +42,7 @@ Podrobný návod (instalace, použití, úkoly v komentářích, ikona Office-Li
 | `build.py` | sestaví balíčky `dist/office-live-windows.zip` a `dist/office-live-macos.zip` (= soubory platformy + common + návod) |
 
 ## English
-Office-Live lets Claude Code (or OpenAI Codex) edit documents that are open in Microsoft Word (and, on Windows, workbooks in Excel and presentations in PowerPoint), live, as tracked changes signed
+Office-Live lets Claude Code (or OpenAI Codex) edit documents that are open in Microsoft Word, workbooks in Excel and presentations in PowerPoint (Windows and macOS; on macOS without PowerPoint comments), live, as tracked changes signed
 `Claude<initials>`. Assign tasks via Word comments (`@Claude …`) – the Office-Live tray icon picks them up (in Word, Excel and PowerPoint), runs
 Claude Code in the background and replies in the comment thread. Windows (COM) and macOS (AppleScript); Claude Code
 may also run on a remote server over SSH. Download the zip for your system above and watch the

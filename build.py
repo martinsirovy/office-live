@@ -36,7 +36,7 @@ def files(platform):
 def main():
     v = version()
     for name in ("windows/server.py", "windows/excel_server.py", "windows/ppt_server.py", "macos/server_mac.py",
-                 "common/office_live_tray.py"):
+                 "macos/excel_server_mac.py", "macos/ppt_server_mac.py", "common/office_live_tray.py"):
         with open(os.path.join(ROOT, name), encoding="utf-8") as f:
             found = re.search(r'__version__ = "([^"]+)"', f.read()).group(1)
         assert found == v, f"{name}: verze {found} ≠ {v}"
