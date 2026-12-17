@@ -126,7 +126,8 @@ vidět, čí agent co změnil, platí **pravidlo pro jména agentů**:
 3. Agent úkol provede jako sledované změny – smí upravit kteroukoli část dokumentu, kterou k úkolu uzná
    za vhodnou, pokud ji v komentáři nezakážete – a odpoví *„✅ ClaudeMS: co a kde změnil“*. Při
    nejasnostech odpoví *„❓ …“*, když úkol nejde splnit *„❌ …“*.
-4. **Vlákno je konverzace:** jakmile agent ve vlákně odpověděl, ikona vlákno sleduje (až do vyřešení) a další
+4. **Vlákno je konverzace:** vlákno se začne sledovat, až v něm aspoň jednou zazní `@Claude` (připomínka,
+   kterou agent sám vložil, ani komentář bez zmínky pokyn nejsou); jakmile agent odpověděl, ikona vlákno sleduje (až do vyřešení) a další
    vaše odeslaná zpráva v tomtéž vlákně je pokračování úkolu – zmínku `@Claude` už psát nemusíte. Totéž platí pro kolegu, který úkol zadal
    (jeho další zprávy ale znovu čekají na vaše schválení).
 5. **Komentář agent nikdy sám neuzavře** – až budete spokojeni, označte ho ve Wordu jako vyřešený

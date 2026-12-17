@@ -457,7 +457,9 @@ def _task_state(msgs: list[dict], agent: str, owner: str):
         if re.search(r"@(Claude|Codex)[A-Za-z0-9]+", t) and not _mentions(t, agent, False):
             continue  # zpráva výslovně pro jiného agenta
         by_owner = _is_owner(m["author"], owner)
-        follow_up = engaged and (by_owner or m["author"] in requesters)
+        # pokračování jen ve vláknu, kde agenta někdo aspoň jednou oslovil @Claude… (requesters neprázdné) –
+        # vlastní připomínka agenta („ClaudeMS: …“) bez zmínky není pokyn ke sledování vlákna
+        follow_up = engaged and bool(requesters) and (by_owner or m["author"] in requesters)
         if _mentions(m["text"], agent, by_owner) or follow_up:
             pending, state = i, ("new" if by_owner else "needs_approval")
             requesters.add(m["author"])
