@@ -30,7 +30,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.1"
+__version__ = "2.3.2"
 MAX_TEXT = 4000
 TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"

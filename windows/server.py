@@ -25,7 +25,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.1"
+__version__ = "2.3.2"
 MAX_TEXT = 4000
 
 # ---------------------------------------------------------------- jméno agenta
@@ -1462,7 +1462,8 @@ def word_list_tasks(doc: str = "", include_done: bool = False) -> list[dict]:
     vlákno končí, až ho zadavatel uzavře (vyřeší).
     `doc` prázdné = všechny otevřené dokumenty. Stav: new (čeká na zpracování), needs_approval (zadal někdo
     jiný – nejdřív odpověz značkou ✋ a počkej na „@agent ok“ od vlastníka), waiting_approval, in_progress (⏳).
-    Vrací i celé vlákno (`thread`) a komentovaný text (`scope`)."""
+    Vrací i celé vlákno (`thread`) a komentovaný text (`scope`). `editing` = uživatel má kurzor v kartě
+    tohoto vlákna (komentář možná ještě píše – zpracovat až po odeslání), `typing` = v kterémkoli komentáři."""
     app = _app()
     _activity(doc or "")
     docs = [_doc(doc)[1]] if doc else _docs(app)
@@ -1484,7 +1485,7 @@ def word_list_tasks(doc: str = "", include_done: bool = False) -> list[dict]:
         ckey = (d.FullName, include_done)
         hit = _TASK_CACHE.get(ckey)
         if sig and hit and hit[0] == sig and time.time() - hit[1] < TASK_CACHE_SEC:
-            out.extend(hit[2])
+            out.extend(_typing_flags(d, hit[2], sig))
             continue
         first_out = len(out)
         agent = _agent(app, d, register=False, scan=True)  # stejné jméno, jaké pak použije úprava
@@ -1499,10 +1500,16 @@ def word_list_tasks(doc: str = "", include_done: bool = False) -> list[dict]:
             if done and not include_done:
                 continue
             msgs = [{"author": c.Author, "text": _clean(c.Range.Text)}]
+            spans = []
+            try:
+                spans.append((c.Range.Start, c.Range.End))
+            except Exception:
+                pass
             try:
                 for j in range(1, c.Replies.Count + 1):
                     rp = c.Replies(j)
                     msgs.append({"author": rp.Author, "text": _clean(rp.Range.Text)})
+                    spans.append((rp.Range.Start, rp.Range.End))
             except Exception:
                 pass
             state, i = _task_state(msgs, agent, owner)
@@ -1515,15 +1522,42 @@ def word_list_tasks(doc: str = "", include_done: bool = False) -> list[dict]:
                 "request": msgs[i]["text"] if i is not None else "",
                 "message": i,  # pořadí zprávy s požadavkem ve vlákně (0 = komentář)
                 "scope": _clean(c.Scope.Text)[:1500], "paragraph": _para_index(d, c.Scope),
-                "thread": msgs, "resolved": done,
+                "thread": msgs, "resolved": done, "_spans": spans,
             })
+        fresh = out[first_out:]
         if sig:
-            _TASK_CACHE[ckey] = (sig, time.time(), out[first_out:])
+            _TASK_CACHE[ckey] = (sig, time.time(), fresh)
+        out[first_out:] = _typing_flags(d, fresh, sig)
     return out
 
 
 TASK_CACHE_SEC = 30
 _TASK_CACHE: dict = {}
+
+
+def _typing_flags(d, items: list[dict], sig) -> list[dict]:
+    """Doplní k úkolům, zda má uživatel kurzor v kartě komentáře. Word přes COM nerozliší rozepsaný
+    komentář od odeslaného (text konceptu je v dokumentu hned při psaní) – ikona proto s převzetím úkolu
+    čeká, dokud uživatel kartu neopustí. `typing` = kurzor v kterémkoli komentáři dokumentu, `editing` =
+    ve vlákně tohoto úkolu, `comments_len` = délka textu komentářů (ikona podle ní pozná, že se píše)."""
+    pos = None
+    try:
+        for w in range(1, d.Windows.Count + 1):
+            sel = d.Windows(w).Selection
+            if sel.StoryType == 4:  # wdCommentsStory
+                pos = sel.Start
+                break
+    except Exception:
+        pass
+    res = []
+    for it in items:
+        x = {k: v for k, v in it.items() if k != "_spans"}
+        x["typing"] = pos is not None
+        x["editing"] = pos is not None and any(a <= pos <= b for a, b in it.get("_spans") or [])
+        if sig:
+            x["comments_len"] = sig[1]
+        res.append(x)
+    return res
 
 
 @tool
