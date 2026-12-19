@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.4.2"
+__version__ = "2.4.3"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -228,9 +228,10 @@ def account_login(exe: str, a: dict):
         if os.path.exists(src) and not os.path.exists(dst):
             shutil.copyfile(src, dst)
     if IS_WIN:
-        pre = (f'set "CLAUDE_CONFIG_DIR={a["dir"]}" && ' if a.get("dir") else 'set "CLAUDE_CONFIG_DIR=" && ') \
-            + 'set "ANTHROPIC_API_KEY=" && '
-        subprocess.Popen(["cmd", "/k", f'title Office-Live – přihlášení účtu {a["name"]} && {pre}"{exe}" auth login'],
+        # Účet se předá prostředím (CLAUDE_CONFIG_DIR, bez ANTHROPIC_API_KEY). Příkaz jako řetězec: seznam by
+        # subprocess převedl na \"…\" a cmd by ho nepochopil (2.4.1/2.4.2 – otevřelo se jen prázdné okno s chybou).
+        title = re.sub(r'[&|<>^"%]', "", f"Office-Live – přihlášení účtu {a['name']}")
+        subprocess.Popen(f'cmd /k "title {title} && "{exe}" auth login"', env=account_env(a),
                          creationflags=0x00000010)  # CREATE_NEW_CONSOLE
     else:
         env = "unset ANTHROPIC_API_KEY; " + (f"CLAUDE_CONFIG_DIR={shlex.quote(a['dir'])} " if a.get("dir")
