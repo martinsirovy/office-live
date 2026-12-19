@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.4.1"
+__version__ = "2.4.2"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -884,6 +884,7 @@ class Watcher:
         self.agent = ""
         self.ndocs = 0
         self.ncounts: dict = {}       # aplikace → počet otevřených dokumentů / sešitů
+        self.app_errs: dict = {}      # aplikace → poslední chyba hlídání (zapisuje se do logu jen při změně)
         self.running = None          # {"proc", "task", "started", "log"}
         self.queue: list = []
         self.busy = ""                # proč nejde úkol převzít (např. kurzor v kartě komentáře)
@@ -1001,12 +1002,16 @@ class Watcher:
             try:
                 got = self.conns[app].call(LIST_TASKS[app])
             except RuntimeError as e:
+                # chyba jedné aplikace (Excel na úvodní obrazovce, jiná relace …) nesmí zastavit hlídání ostatních
                 msg = str(e)
-                if "neběží" in msg or "není otevřený" in msg:
-                    self.ncounts[app] = 0
-                    errors[app] = msg
-                    continue
-                raise
+                self.ncounts[app] = 0
+                errors[app] = msg
+                if not any(x in msg for x in ("neběží", "není otevřený", "nemá otevřený")) \
+                        and self.app_errs.get(app) != msg:
+                    log(f"{app}: {msg[:300]}")
+                self.app_errs[app] = msg
+                continue
+            self.app_errs.pop(app, None)
             for t in got if isinstance(got, list) else [got]:
                 if isinstance(t, dict):
                     t["app"] = app
@@ -1906,9 +1911,11 @@ def main():
                        checked=(lambda n: lambda i: active_account()["name"] == n)(a["name"]), radio=True)
         yield Menu.SEPARATOR
         yield Item("Přidat účet Claude…", lambda icon, item: w.add_account())
-        if not active_account().get("api"):
-            yield Item(lambda i: f"Přihlásit účet {active_account()['name']}…",
-                       lambda icon, item: w.login_account(active_account()))
+        for a in claude_accounts():  # přihlásit lze kterýkoli účet, nejen vybraný (výchozí bývá klíč API)
+            if not a.get("api"):
+                st = w.acc_status.get(a["name"])
+                yield Item(f"Přihlásit účet {a['name']}…" + (" (znovu)" if st and st["ok"] else ""),
+                           (lambda acc: lambda icon, item: w.login_account(acc))(a))
         if active_account().get("dir"):
             yield Item(lambda i: f"Odebrat účet {active_account()['name']} ze seznamu", remove_acc)
         yield Item("Zjistit stav přihlášení", lambda icon, item: w.refresh_accounts())
