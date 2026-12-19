@@ -30,7 +30,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.3"
+__version__ = "2.4.1"
 MAX_TEXT = 4000
 TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
@@ -428,26 +428,46 @@ def _is_owner(author: str, owner: str) -> bool:
 
 # úkoly v komentářích – stejná pravidla jako ve verzi pro Windows (viz server.py)
 MARK_START, MARK_DONE, MARK_FAIL, MARK_WAIT, MARK_ASK = "⏳", "✅", "❌", "✋", "❓"
+MARK_PAUSE = "⏸"  # úkol přerušen ikonou (časový limit / zastaveno) – vlákno dál sleduje, „pokračuj“ = nový úkol
+
+
+def _fuzzy_at(text: str, names: list[str]) -> bool:
+    """Zmínka s překlepem (@CaudeMS, @Cluade …) – jen pro vlastníka; podobnost ≥ 0,8 se jménem agenta / Claude."""
+    import difflib
+    for w in re.findall(r"(?<![\w.])@([A-Za-zÀ-ž0-9]{4,})(?![\w-]*\.[A-Za-z]{2,})", text or ""):  # ne e-mail
+        for n in names:
+            if difflib.SequenceMatcher(None, w.lower(), n.lower()).ratio() >= 0.8:
+                return True
+    return False
 
 
 def _mentions(text: str, agent: str, by_owner: bool) -> bool:
     if re.search(rf"@{re.escape(agent)}(?![A-Za-z0-9])", text or "", re.I):
         return True
-    return by_owner and bool(re.search(r"@(Claude|Codex)(?![A-Za-z0-9])", text or "", re.I))
+    if not by_owner:
+        return False
+    if re.search(r"@(Claude|Codex)(?![A-Za-z0-9])", text or "", re.I):
+        return True
+    return _fuzzy_at(text, [agent, "Claude", "Codex"])
 
 
 def _task_state(msgs: list[dict], agent: str, owner: str):
+    """msgs = [{author, text}] vlákna v pořadí. Vrátí (stav, index zprávy s požadavkem) nebo (None, None)."""
     pending, state = None, None
     engaged = False       # agent už ve vlákně odpovídal → další zpráva vlastníka = pokračování konverzace
-    requesters = set()
-    marks = (MARK_START, MARK_DONE, MARK_FAIL, MARK_WAIT, MARK_ASK)
+    tasked = False        # agent ve vlákně odpověděl značkou (⏳ ✅ …) → úkol mu tu někdo zadal, vlákno sleduje
+    requesters = set()    # kdo agentovi ve vlákně zadával úkoly
+    marks = (MARK_START, MARK_DONE, MARK_FAIL, MARK_WAIT, MARK_ASK, MARK_PAUSE)
     for i, m in enumerate(msgs):
         t = (m["text"] or "").lstrip().removeprefix("↳").lstrip()
+        # zpráva agenta: autor = jméno agenta, nebo (když Word nepřevzal jméno) značka + „<agent>:“
         if m["author"] == agent or re.match(rf"[{''.join(marks)}]️?\s*{re.escape(agent)}:", t):
             engaged = True
+            if t.startswith(marks):
+                tasked = True
             if pending is None:
                 continue
-            if t.startswith((MARK_DONE, MARK_FAIL, MARK_ASK)):
+            if t.startswith((MARK_DONE, MARK_FAIL, MARK_ASK, MARK_PAUSE)):
                 pending, state = None, None
             elif t.startswith(MARK_START):
                 state = "in_progress"
@@ -456,10 +476,13 @@ def _task_state(msgs: list[dict], agent: str, owner: str):
             continue
         if re.search(r"@(Claude|Codex)[A-Za-z0-9]+", t) and not _mentions(t, agent, False):
             continue  # zpráva výslovně pro jiného agenta
+        if not t.strip():
+            continue  # prázdná odpověď (otevřená karta „Odpovědět“) není pokyn
         by_owner = _is_owner(m["author"], owner)
-        # pokračování jen ve vláknu, kde agenta někdo aspoň jednou oslovil @Claude… (requesters neprázdné) –
-        # vlastní připomínka agenta („ClaudeMS: …“) bez zmínky není pokyn ke sledování vlákna
-        follow_up = engaged and bool(requesters) and (by_owner or m["author"] in requesters)
+        # pokračování jen ve vláknu, kde agenta někdo aspoň jednou oslovil @Claude… (requesters neprázdné),
+        # nebo kde už agent odpověděl značkou (⏳/✅/…) – úvodní zmínku mohl zadavatel mezitím přepsat
+        # (překlep); vlastní připomínka agenta („ClaudeMS: …“) bez zmínky pokyn ke sledování vlákna není
+        follow_up = engaged and (bool(requesters) or tasked) and (by_owner or m["author"] in requesters)
         if _mentions(m["text"], agent, by_owner) or follow_up:
             pending, state = i, ("new" if by_owner else "needs_approval")
             requesters.add(m["author"])

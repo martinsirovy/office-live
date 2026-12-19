@@ -11,7 +11,7 @@ nebo v jiné relaci; server hlásí svou verzi; samooprava mezipaměti gen_py po
 Macu, který shazoval Word) 2026-12-04, **2.3.0** (PowerPoint – ppt-live: čtení a úpravy snímků, textů, tabulek a
 poznámek s logem změn a vrácením, úkoly v komentářích v ikoně Office-Live) 2026-12-04, 2.3.1 (ikona spuštěná
 instalátorem nebo z Claude Code se přesune mimo spouštějící aplikaci – dřív ji ukončila aktualizace aplikace Claude;
-server-errors.log bez běžných hlášek „aplikace neběží“ a nejvýš 5 MB) 2026-12-07, 2.3.2 (úkol z komentáře až po odeslání – ne při psaní; vlákno se sleduje bez nutnosti psát @Claude; srozumitelná chyba, když Claude Code není přihlášený) 2026-12-17, 2.3.3 (čekání na dopsání komentáře zkráceno na 15 s; úkol se převezme i když Word v rozepsaném komentáři dočasně vloží skrytý řídicí znak) 2026-12-17, 2.3.4 (úkol přerušený časovým limitem nebo zastavený z ikony dostane ve vlákně odpověď ⏸ a „pokračuj“ ho spustí znovu – dřív skončil bez odpovědi a hlásil se jako hotový; vlákno, kde agent už odpověděl značkou, se sleduje i když zadavatel úvodní @zmínku přepsal; zmínka s překlepem od vlastníka (@CaudeMS, @Cluade) platí; prázdná odpověď (otevřená karta) není pokyn; časový limit úkolu 40 min místo 20) 2026-12-18. 2.4.0 (více účtů Claude – menu *Účet Claude*; když dojde limit využití, ikona to ohlásí a v okně se zeptá, zda počkat do obnovení limitu, nebo pokračovat s jiným přihlášeným účtem Claude či s Codexem) 2026-12-19.
+server-errors.log bez běžných hlášek „aplikace neběží“ a nejvýš 5 MB) 2026-12-07, 2.3.2 (úkol z komentáře až po odeslání – ne při psaní; vlákno se sleduje bez nutnosti psát @Claude; srozumitelná chyba, když Claude Code není přihlášený) 2026-12-17, 2.3.3 (čekání na dopsání komentáře zkráceno na 15 s; úkol se převezme i když Word v rozepsaném komentáři dočasně vloží skrytý řídicí znak) 2026-12-17, 2.3.4 (úkol přerušený časovým limitem nebo zastavený z ikony dostane ve vlákně odpověď ⏸ a „pokračuj“ ho spustí znovu – dřív skončil bez odpovědi a hlásil se jako hotový; vlákno, kde agent už odpověděl značkou, se sleduje i když zadavatel úvodní @zmínku přepsal; zmínka s překlepem od vlastníka (@CaudeMS, @Cluade) platí; prázdná odpověď (otevřená karta) není pokyn; časový limit úkolu 40 min místo 20) 2026-12-18. 2.4.0 (více účtů Claude – menu *Účet Claude*; když dojde limit využití, ikona to ohlásí a v okně se zeptá, zda počkat do obnovení limitu, nebo pokračovat s jiným přihlášeným účtem Claude či s Codexem) 2026-12-19. 2.4.1 (klíč API ANTHROPIC_API_KEY jako samostatný účet – u přihlášených účtů se z prostředí agenta odebere; došlý kredit API = limit; verze pro Mac převzala úpravy vláken z 2.3.4) 2026-12-19.
 
 Zdrojový kód: https://github.com/martinsirovy/office-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/office-live/releases/latest) (zipy pro Windows a Mac).
@@ -175,6 +175,13 @@ znovu po obnovení limitu, když čas nejde zjistit, za 30 min), **pokračovat s
 Dokud se nerozhodnete, nové úkoly se nespouštějí (zavřené okno lze znovu otevřít z menu *Došel limit…*).
 Pokračující agent dostane pokyn zkontrolovat už provedené změny a úkol dokončit. Pozn.: účet v jiné složce
 nemá vaši paměť a projekty z `~/.claude` – globální `CLAUDE.md` se do ní při prvním přihlášení zkopíruje.
+**Klíč API (Console) jako účet (od 2.4.1).** Je-li nastavená proměnná `ANTHROPIC_API_KEY`, Claude Code ji
+používá přednostně před přihlášeným účtem – úkoly pak běží na kredit z console.anthropic.com (platba za použití),
+ne na předplatné Pro / Team, a přepnutí účtu v aplikaci Claude na ně nemá vliv. Office-Live proto klíč ukazuje
+v menu *Účet Claude* jako samostatný účet *API klíč (Console)* (bez vlastní volby je vybraný, když klíč existuje)
+a u ostatních účtů ho z prostředí agenta odebere, aby se opravdu použilo jejich přihlášení. Při vyčerpání
+předplatného lze v okně limitu pokračovat i s klíčem API; došlý kredit („credit balance is too low“) se hlásí
+stejně jako limit.
 
 **Oprávnění agenta** spuštěného z ikony (menu → *Oprávnění agenta*, platí od dalšího úkolu):
 - **Plná – jako Claude Code** (výchozí): stejné nástroje a konektory jako vaše Claude Code (Word, e-mail,

@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.4.0"
+__version__ = "2.4.1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -150,24 +150,49 @@ def agent_ai() -> str:
 # Každý účet = vlastní konfigurační složka Claude Code (CLAUDE_CONFIG_DIR) s vlastním přihlášením.
 # "dir": "" = výchozí ~/.claude. config.json: "claude_accounts": [{"name", "dir"}], "claude_account": jméno.
 ACCOUNTS_DIR = os.path.join(os.path.expanduser("~"), ".claude-accounts")
+# Klíč API (Console, platba za použití) v proměnné ANTHROPIC_API_KEY má v Claude Code přednost před přihlášením
+# účtem – proto je to samostatný „účet“ a u účtů s přihlášením (předplatné Pro / Team) se klíč z prostředí odebere.
+API_ACCOUNT = "API klíč (Console)"
+
+
+def api_key() -> str:
+    """ANTHROPIC_API_KEY z prostředí, ve Windows i z uživatelských proměnných (ikona mohla běžet dřív, než se nastavil)."""
+    k = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not k and IS_WIN:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as h:
+                k = str(winreg.QueryValueEx(h, "ANTHROPIC_API_KEY")[0] or "")
+        except Exception:
+            k = ""
+    return k
 
 
 def claude_accounts() -> list:
-    acc = [a for a in (config().get("claude_accounts") or []) if isinstance(a, dict) and a.get("name")]
+    acc = [a for a in (config().get("claude_accounts") or []) if isinstance(a, dict) and a.get("name")
+           and not a.get("api")]
     if not any(not a.get("dir") for a in acc):
         acc.insert(0, {"name": "Výchozí", "dir": ""})
+    if api_key():
+        acc.append({"name": API_ACCOUNT, "dir": "", "api": True})
     return acc
 
 
 def active_account() -> dict:
+    """Zvolený účet; bez volby klíč API, je-li nastavený (tak úkoly běžely před 2.4), jinak výchozí ~/.claude."""
     acc = claude_accounts()
     name = config().get("claude_account", "")
-    return next((a for a in acc if a["name"] == name), acc[0])
+    return next((a for a in acc if a["name"] == name), next((a for a in acc if a.get("api")), acc[0]))
 
 
 def account_env(a: dict, base: dict | None = None) -> dict:
     env = dict(os.environ if base is None else base)
     env.pop("CLAUDE_CONFIG_DIR", None)
+    if a.get("api"):
+        env["ANTHROPIC_API_KEY"] = api_key()
+        return env
+    env.pop("ANTHROPIC_API_KEY", None)  # jinak by Claude Code místo přihlášeného účtu použil klíč API
+    env.pop("ANTHROPIC_AUTH_TOKEN", None)
     if a.get("dir"):
         env["CLAUDE_CONFIG_DIR"] = a["dir"]
     return env
@@ -186,6 +211,8 @@ def account_status(exe: str | None, a: dict) -> dict:
         return {"ok": False, "label": f"stav nezjištěn ({str(e)[:40]})"}
     if not d.get("loggedIn"):
         return {"ok": False, "label": "nepřihlášen"}
+    if a.get("api") or d.get("authMethod") == "api_key":
+        return {"ok": True, "label": "platba za použití"}
     acct = d.get("account") if isinstance(d.get("account"), dict) else {}
     who = d.get("email") or d.get("emailAddress") or acct.get("email") or ""
     org = d.get("orgName") or d.get("organizationName") or d.get("subscriptionType") or ""
@@ -201,17 +228,20 @@ def account_login(exe: str, a: dict):
         if os.path.exists(src) and not os.path.exists(dst):
             shutil.copyfile(src, dst)
     if IS_WIN:
-        pre = f'set "CLAUDE_CONFIG_DIR={a["dir"]}" && ' if a.get("dir") else 'set "CLAUDE_CONFIG_DIR=" && '
+        pre = (f'set "CLAUDE_CONFIG_DIR={a["dir"]}" && ' if a.get("dir") else 'set "CLAUDE_CONFIG_DIR=" && ') \
+            + 'set "ANTHROPIC_API_KEY=" && '
         subprocess.Popen(["cmd", "/k", f'title Office-Live – přihlášení účtu {a["name"]} && {pre}"{exe}" auth login'],
                          creationflags=0x00000010)  # CREATE_NEW_CONSOLE
     else:
-        env = f"CLAUDE_CONFIG_DIR={shlex.quote(a['dir'])} " if a.get("dir") else "unset CLAUDE_CONFIG_DIR; "
+        env = "unset ANTHROPIC_API_KEY; " + (f"CLAUDE_CONFIG_DIR={shlex.quote(a['dir'])} " if a.get("dir")
+                                             else "unset CLAUDE_CONFIG_DIR; ")
         subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{env}{exe} auth login"'])
 
 
 # hlášky Claude Code / Codex při vyčerpání limitu (5hodinového, týdenního, kvóty API)
 LIMIT_RE = re.compile(r"usage limit|hit your (?:usage )?limit|limit reached|limit will reset|out of (?:extra )?usage|"
-                      r"rate[ _-]?limit(?:ed)?|quota exceeded|insufficient_quota|try again at \d", re.I)
+                      r"rate[ _-]?limit(?:ed)?|quota exceeded|insufficient_quota|try again at \d|"
+                      r"credit balance is too low", re.I)
 
 
 def limit_reset(out: str) -> float | None:
@@ -1340,6 +1370,12 @@ class Watcher:
         threading.Thread(target=run, daemon=True).start()
 
     def login_account(self, a: dict, after=None):
+        if a.get("api"):
+            self.notify("Klíč API se nepřihlašuje – je v proměnné ANTHROPIC_API_KEY, kredit a limity spravuje "
+                        "console.anthropic.com", "Účet Claude")
+            if after:
+                after()
+            return
         exe = self.claude or find_claude()
         if not exe:
             self.notify("Claude Code nebyl nalezen", "Přihlášení účtu")
@@ -1853,7 +1889,7 @@ def main():
     def acc_label(a):
         def f(i):
             st = w.acc_status.get(a["name"])
-            return a["name"] + (f" – {st['label']}" if st else "") + (" (~/.claude)" if not a.get("dir") else "")
+            return a["name"] + (f" – {st['label']}" if st else "") + (" (~/.claude)" if not a.get("dir") and not a.get("api") else "")
         return f
 
     def remove_acc(icon, item):
@@ -1870,8 +1906,9 @@ def main():
                        checked=(lambda n: lambda i: active_account()["name"] == n)(a["name"]), radio=True)
         yield Menu.SEPARATOR
         yield Item("Přidat účet Claude…", lambda icon, item: w.add_account())
-        yield Item(lambda i: f"Přihlásit účet {active_account()['name']}…",
-                   lambda icon, item: w.login_account(active_account()))
+        if not active_account().get("api"):
+            yield Item(lambda i: f"Přihlásit účet {active_account()['name']}…",
+                       lambda icon, item: w.login_account(active_account()))
         if active_account().get("dir"):
             yield Item(lambda i: f"Odebrat účet {active_account()['name']} ze seznamu", remove_acc)
         yield Item("Zjistit stav přihlášení", lambda icon, item: w.refresh_accounts())

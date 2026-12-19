@@ -29,7 +29,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.4.0"
+__version__ = "2.4.1"
 TRUE = -1                   # msoTrue
 ID_TAG = "OFFICELIVE_ID"
 BUSY_HRESULTS = (-2147418111, -2147417846, -2147188160)  # call rejected / retry later / PowerPoint zaneprázdněn
