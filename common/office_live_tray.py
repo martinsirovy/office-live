@@ -1467,7 +1467,13 @@ class Watcher:
             try:
                 exe = self.claude or find_claude()
                 for a in accounts or claude_accounts():
-                    self.acc_status[a["name"]] = account_status(exe, a)
+                    st = account_status(exe, a)
+                    prev = self.acc_status.get(a["name"]) or {}
+                    if (prev.get("ok"), prev.get("label")) != (st["ok"], st["label"]):
+                        log(f"účet Claude {a['name']}: {'v pořádku' if st['ok'] else 'NEFUNGUJE'} – {st['label']}")
+                    self.acc_status[a["name"]] = st
+            except Exception as e:
+                log(f"kontrola účtů: {e}")
             finally:
                 self.acc_checking = False
                 self.kick.set()
@@ -1635,8 +1641,10 @@ class Watcher:
             title = f"Office-Live{(' – ' + self.agent) if self.agent else ''}: {self.status}"
             self.icon.title = title[:127]
             self.icon.update_menu()
-        except Exception:
-            pass
+        except Exception as e:
+            if getattr(self, "_refresh_err", "") != str(e):
+                self._refresh_err = str(e)
+                log(f"překreslení ikony: {e}")
 
 
 # ---------------------------------------------------------------- vzhled ikony
