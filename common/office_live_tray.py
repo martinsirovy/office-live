@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.3.3"
+__version__ = "2.4.0"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -144,6 +144,142 @@ def agent_ai() -> str:
     """Který AI agent zpracovává úkoly z komentářů (config.json → "agent"); určuje i jméno ClaudeXY / CodexXY."""
     a = (config().get("agent") or "claude").lower()
     return a if a in dict(AGENTS_AI) else "claude"
+
+
+# ---------------------------------------------------------------- účty Claude a limit využití
+# Každý účet = vlastní konfigurační složka Claude Code (CLAUDE_CONFIG_DIR) s vlastním přihlášením.
+# "dir": "" = výchozí ~/.claude. config.json: "claude_accounts": [{"name", "dir"}], "claude_account": jméno.
+ACCOUNTS_DIR = os.path.join(os.path.expanduser("~"), ".claude-accounts")
+
+
+def claude_accounts() -> list:
+    acc = [a for a in (config().get("claude_accounts") or []) if isinstance(a, dict) and a.get("name")]
+    if not any(not a.get("dir") for a in acc):
+        acc.insert(0, {"name": "Výchozí", "dir": ""})
+    return acc
+
+
+def active_account() -> dict:
+    acc = claude_accounts()
+    name = config().get("claude_account", "")
+    return next((a for a in acc if a["name"] == name), acc[0])
+
+
+def account_env(a: dict, base: dict | None = None) -> dict:
+    env = dict(os.environ if base is None else base)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if a.get("dir"):
+        env["CLAUDE_CONFIG_DIR"] = a["dir"]
+    return env
+
+
+def account_status(exe: str | None, a: dict) -> dict:
+    """Stav přihlášení účtu: {"ok": bool, "label": e-mail / organizace / důvod}."""
+    if not exe:
+        return {"ok": False, "label": "Claude Code nenalezen"}
+    kw = {"creationflags": 0x08000000} if IS_WIN else {}
+    try:
+        r = subprocess.run([exe, "auth", "status", "--json"], env=account_env(a), capture_output=True,
+                           timeout=30, **kw)
+        d = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+    except Exception as e:
+        return {"ok": False, "label": f"stav nezjištěn ({str(e)[:40]})"}
+    if not d.get("loggedIn"):
+        return {"ok": False, "label": "nepřihlášen"}
+    acct = d.get("account") if isinstance(d.get("account"), dict) else {}
+    who = d.get("email") or d.get("emailAddress") or acct.get("email") or ""
+    org = d.get("orgName") or d.get("organizationName") or d.get("subscriptionType") or ""
+    return {"ok": True, "label": " – ".join(x for x in (who, org) if x) or "přihlášen"}
+
+
+def account_login(exe: str, a: dict):
+    """Otevře okno terminálu s `claude auth login` pro účet (přihlášení dokončí uživatel v prohlížeči)."""
+    if a.get("dir"):
+        os.makedirs(a["dir"], exist_ok=True)
+        src = os.path.join(os.path.expanduser("~"), ".claude", "CLAUDE.md")  # globální pokyny i pro tento účet
+        dst = os.path.join(a["dir"], "CLAUDE.md")
+        if os.path.exists(src) and not os.path.exists(dst):
+            shutil.copyfile(src, dst)
+    if IS_WIN:
+        pre = f'set "CLAUDE_CONFIG_DIR={a["dir"]}" && ' if a.get("dir") else 'set "CLAUDE_CONFIG_DIR=" && '
+        subprocess.Popen(["cmd", "/k", f'title Office-Live – přihlášení účtu {a["name"]} && {pre}"{exe}" auth login'],
+                         creationflags=0x00000010)  # CREATE_NEW_CONSOLE
+    else:
+        env = f"CLAUDE_CONFIG_DIR={shlex.quote(a['dir'])} " if a.get("dir") else "unset CLAUDE_CONFIG_DIR; "
+        subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{env}{exe} auth login"'])
+
+
+# hlášky Claude Code / Codex při vyčerpání limitu (5hodinového, týdenního, kvóty API)
+LIMIT_RE = re.compile(r"usage limit|hit your (?:usage )?limit|limit reached|limit will reset|out of (?:extra )?usage|"
+                      r"rate[ _-]?limit(?:ed)?|quota exceeded|insufficient_quota|try again at \d", re.I)
+
+
+def limit_reset(out: str) -> float | None:
+    """Čas obnovení limitu z hlášky („…limit reached|1734567890“, „resets 4pm“, „resets at 16:30“)."""
+    m = re.search(r"limit[^\n|]*\|(\d{10})", out)
+    if m:
+        ts = float(m.group(1))
+        return ts if ts > time.time() else None
+    m = re.search(r"(?:resets?|try again)(?: at)?\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)?", out, re.I)
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2) or 0)
+    if m.group(3):
+        h = h % 12 + (12 if m.group(3).lower() == "pm" else 0)
+    if h > 23 or mi > 59:
+        return None
+    now = datetime.now()
+    t = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+    ts = t.timestamp()
+    return ts if ts > now.timestamp() else ts + 86400
+
+
+def ask_choice(title: str, text: str, options: list) -> str:
+    """Dialog s tlačítky [(klíč, popis)] – vrátí klíč vybrané volby, "" při zavření okna."""
+    if IS_MAC:
+        labels = [lbl for _, lbl in options]
+        items = ", ".join(json.dumps(x, ensure_ascii=False) for x in labels)
+        r = subprocess.run(["osascript", "-e", f'choose from list {{{items}}} with title {json.dumps(title)} '
+                            f'with prompt {json.dumps(text, ensure_ascii=False)}'], capture_output=True, text=True)
+        got = r.stdout.strip()
+        return next((k for k, lbl in options if lbl == got), "")
+    import tkinter as tk
+    res = {"k": ""}
+    root = tk.Tk()
+    root.title(title)
+    root.attributes("-topmost", True)
+    root.resizable(False, False)
+    tk.Label(root, text=text, justify="left", wraplength=460, padx=16, pady=12).pack(anchor="w")
+    for k, lbl in options:
+        def pick(k=k):
+            res["k"] = k
+            root.destroy()
+        tk.Button(root, text=lbl, anchor="w", padx=10, pady=4, command=pick).pack(fill="x", padx=16, pady=3)
+    tk.Frame(root, height=10).pack()
+    root.update_idletasks()
+    x = (root.winfo_screenwidth() - root.winfo_width()) // 2
+    y = (root.winfo_screenheight() - root.winfo_height()) // 3
+    root.geometry(f"+{x}+{y}")
+    root.lift()
+    root.focus_force()
+    root.mainloop()
+    return res["k"]
+
+
+def ask_text(title: str, prompt: str) -> str:
+    """Jednořádkový vstup (Windows: tkinter, macOS: AppleScript)."""
+    if IS_MAC:
+        r = subprocess.run(["osascript", "-e", f'text returned of (display dialog {json.dumps(prompt)} '
+                            f'default answer "" with title {json.dumps(title)})'], capture_output=True, text=True)
+        return r.stdout.strip()
+    import tkinter as tk
+    from tkinter import simpledialog
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    v = simpledialog.askstring(title, prompt, parent=root)
+    root.destroy()
+    return (v or "").strip()
 
 
 def toml_inline(d: dict) -> str:
@@ -732,6 +868,9 @@ class Watcher:
         self.claude = find_claude()
         self.codex = find_codex()
         self.last_done = ""
+        self.acc_status: dict = {}    # jméno účtu Claude → {"ok", "label"}
+        self.limit = None             # došel limit: {"task", "reset", "who", "asking"} – nové úkoly se nespouští
+        self.resume_at = 0.0          # „počkat“: kdy úkol po limitu znovu spustit
         self.remote = Remote()
         if config().get("ssh_host"):
             self.remote.set_host(config()["ssh_host"])
@@ -788,6 +927,7 @@ class Watcher:
     def loop(self):
         log(f"Office-Live {__version__} spuštěn ({', '.join(n for a, n, _ in APPS if app_on(a))}); "
             f"Claude Code: {self.claude or 'NENALEZEN'}")
+        self.refresh_accounts()
         while not self.stop.is_set():
             try:
                 self.tick()
@@ -808,6 +948,15 @@ class Watcher:
             self.check_running()
         if self.paused():
             self.level, self.status = "paused", "pozastaveno – úpravy jsou zablokované"
+            return
+        if self.limit and not self.running:  # došel limit – nové úkoly se nespouští, dokud se nerozhodne
+            if self.resume_at and time.time() >= self.resume_at:
+                t, self.limit, self.resume_at = self.limit["task"], None, 0.0
+                self.start_task(self.continuation(t))
+                return
+            self.level = "waiting"
+            self.status = (f"došel limit – pokračuji v {datetime.fromtimestamp(self.resume_at):%H:%M}"
+                           if self.resume_at else "došel limit – vyberte v okně / v menu, jak pokračovat")
             return
         if not self.watching:
             act = self.other_activity()
@@ -1022,6 +1171,13 @@ class Watcher:
             cmd = [claude, "-p", "--permission-mode", "auto", "--disallowedTools", never]
         if host and level != "dokument":
             cmd += ["--mcp-config", remote_cfg]
+        acc = active_account() if ai == "claude" and not host else {"name": "", "dir": ""}
+        if acc.get("dir") and level != "dokument":
+            # jiný účet = jiná konfigurační složka bez registrace word-live → servery předat přímo
+            acc_cfg = os.path.join(STATE, "agent-mcp-ucet.json")
+            with open(acc_cfg, "w", encoding="utf-8") as f:
+                json.dump({"mcpServers": {s: server_entry("agent", s) for s in servers}}, f, ensure_ascii=False)
+            cmd += ["--mcp-config", acc_cfg]
         cmd += ["--no-session-persistence", "--append-system-prompt", rules]
         if config().get("model"):
             cmd += ["--model", config()["model"]]
@@ -1044,7 +1200,8 @@ class Watcher:
         else:
             kw["start_new_session"] = True
         # role „agent“ zdědí i server word-live spuštěný Claude Code (blokace uzavírání komentářů, ikona)
-        kw["env"] = {**os.environ, "WORD_LIVE_ROLE": "agent", "PYTHONIOENCODING": "utf-8"}
+        kw["env"] = {**(account_env(acc) if ai == "claude" and not host else os.environ),
+                     "WORD_LIVE_ROLE": "agent", "PYTHONIOENCODING": "utf-8"}
         remote_pid = ""
         if host:
             # na serveru: PID do souboru (Zastavit úkol ho ukončí i tam), stdin s úkolem předat přes fd 3
@@ -1056,18 +1213,168 @@ class Watcher:
                       f"echo $! > \"{remote_pid}\"\nwait $!\nrc=$?\nrm -f \"{remote_pid}\"\nexit $rc")
             cmd = [ssh_exe(), *SSH_OPTS, *ssh_target(host), remote_sh(script)]
             lf.write(f"# Claude Code: na serveru {host} (SSH)\n")
-        lf.write(f"# agent: {dict(AGENTS_AI)[ai]}\n# oprávnění: {access_label(level, ai)}\n\n")
+        lf.write(f"# agent: {dict(AGENTS_AI)[ai]}" + (f", účet {acc['name']}" if acc.get("name") else "")
+                 + f"\n# oprávnění: {access_label(level, ai)}\n\n")
         lf.flush()
         proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=lf, stderr=subprocess.STDOUT, **kw)
         proc.stdin.write(prompt.encode("utf-8"))
         proc.stdin.close()
         self.running = {"proc": proc, "task": t, "started": time.time(), "log": logpath, "lf": lf, "reason": "",
-                        "host": host, "remote_pid": remote_pid}
+                        "host": host, "remote_pid": remote_pid, "ai": ai, "account": acc.get("name", "")}
         log(f"⏳ start: {t['doc']} – {t['request'][:100]} (log {os.path.basename(logpath)})")
+
+    # ---- limit využití a účty Claude
+    def on_limit(self, r, t, out, mins):
+        reset = limit_reset(out[-2500:])
+        ai = r.get("ai") or agent_ai()
+        who = (f"účet Claude „{r['account']}“" if ai == "claude" and r.get("account")
+               else dict(AGENTS_AI)[ai].split(" (")[0])
+        when = f", obnoví se v {datetime.fromtimestamp(reset):%H:%M}" if reset else ""
+        kept = {"excel": "v logu ClaudeLog", "ppt": "v logu změn (lze vrátit ppt_undo_last)"}.get(
+            t.get("app"), "jako sledované změny")
+        try:
+            self.reply(t, f"⏸ {t['agent']}: úkol přerušen – došel limit využití ({who}{when}) po {mins:.0f} min. "
+                          f"Rozpracované změny zůstaly {kept}. Office-Live se ptá, zda počkat, nebo pokračovat "
+                          f"s jiným účtem či agentem; úkol lze spustit i ručně odpovědí „pokračuj“ do vlákna.")
+        except Exception as e:
+            log(f"odpověď ⏸ (limit) se nepodařilo zapsat: {str(e)[:120]}")
+        log(f"⏸ došel limit ({who}{when}) po {mins:.1f} min: {t['doc']} – {t['request'][:80]}")
+        self.notify(f"{who}{when} – vyberte v okně, zda počkat, nebo přepnout účet", "Došel limit využití")
+        self.last_done = "poslední úkol přerušen – došel limit"
+        self.limit = {"task": t, "reset": reset, "who": who, "ai": ai, "account": r.get("account", ""),
+                      "asking": False}
+        self.resume_at = 0.0
+        self.ask_limit()
+
+    def limit_options(self, L) -> list:
+        when = (f" (v {datetime.fromtimestamp(L['reset']):%H:%M})" if L["reset"] else " (zkusit znovu za 30 min)")
+        opts = [("wait", "Počkat a pokračovat po obnovení limitu" + when)]
+        exe = self.claude or find_claude()
+        for a in claude_accounts():
+            if L["ai"] == "claude" and a["name"] == L["account"]:
+                continue
+            st = account_status(exe, a)
+            self.acc_status[a["name"]] = st
+            if st["ok"]:
+                opts.append(("claude:" + a["name"], f"Pokračovat s účtem Claude „{a['name']}“ ({st['label']})"))
+        if L["ai"] != "codex":
+            self.codex = self.codex if self.codex and os.path.exists(self.codex) else find_codex()
+            if self.codex:
+                opts.append(("codex", "Pokračovat s Codex (OpenAI)"))
+        opts.append(("add", "Přihlásit jiný účet Claude… (potom se zeptám znovu)"))
+        opts.append(("stop", "Nepokračovat – úkol nechat přerušený"))
+        return opts
+
+    def ask_limit(self):
+        L = self.limit
+        if not L or L.get("asking"):
+            return
+        L["asking"] = True
+
+        def run():
+            k = ""
+            try:
+                text = (f"Došel limit využití ({L['who']}"
+                        + (f", obnoví se v {datetime.fromtimestamp(L['reset']):%H:%M}" if L["reset"] else "")
+                        + f").\n\nPřerušený úkol: {L['task']['doc']} – {L['task']['request'][:160]}\n\n"
+                          "Jak pokračovat?")
+                k = ask_choice("Office-Live – došel limit", text, self.limit_options(L))
+            except Exception as e:
+                log(f"dialog limitu: {e}")
+            self.on_limit_choice(k)
+        threading.Thread(target=run, daemon=True).start()
+
+    def on_limit_choice(self, k: str):
+        L = self.limit
+        if not L:
+            return
+        L["asking"] = False
+        if k == "wait":
+            self.resume_at = (L["reset"] + 60) if L["reset"] else time.time() + 1800
+            log(f"po limitu: počkat – pokračování v {datetime.fromtimestamp(self.resume_at):%H:%M}")
+        elif k.startswith("claude:"):
+            save_config(agent="claude", claude_account=k[7:])
+            self.agent = ""
+            self.resume_at = time.time()
+            log(f"po limitu: pokračovat s účtem Claude {k[7:]}")
+        elif k == "codex":
+            save_config(agent="codex")
+            self.agent = ""
+            self.resume_at = time.time()
+            log("po limitu: pokračovat s Codex")
+        elif k == "add":
+            self.add_account(after=self.ask_limit)
+        elif k == "stop":
+            self.limit = None
+            log("po limitu: nepokračovat")
+        else:  # okno zavřeno bez volby – rozhodnutí zůstane v menu ikony
+            log("po limitu: okno zavřeno – volba zůstává v menu ikony")
+        self.kick.set()
+
+    @staticmethod
+    def continuation(t: dict) -> dict:
+        t2 = dict(t)
+        t2["request"] = ("[POKRAČOVÁNÍ – předchozí běh přerušil limit využití; část změn už může být provedena "
+                         "(sledované změny / log úprav). Zkontroluj stav, nic neopakuj a úkol dokonči.] " + t["request"])
+        return t2
+
+    def add_account(self, after=None):
+        def run():
+            try:
+                name = ask_text("Office-Live – účet Claude",
+                                "Název účtu Claude (např. Pro, Team).\nPo potvrzení se otevře okno s přihlášením.")
+            except Exception as e:
+                log(f"dialog účtu: {e}")
+                name = ""
+            if not name:
+                if after:
+                    after()
+                return
+            if not any(a["name"] == name for a in claude_accounts()):
+                acc = [a for a in (config().get("claude_accounts") or []) if isinstance(a, dict)]
+                slug = re.sub(r"[^\w-]+", "-", name.lower()).strip("-") or "ucet"
+                acc.append({"name": name, "dir": os.path.join(ACCOUNTS_DIR, slug)})
+                save_config(claude_accounts=acc)
+                log(f"účet Claude přidán: {name}")
+            self.login_account(next(a for a in claude_accounts() if a["name"] == name), after)
+        threading.Thread(target=run, daemon=True).start()
+
+    def login_account(self, a: dict, after=None):
+        exe = self.claude or find_claude()
+        if not exe:
+            self.notify("Claude Code nebyl nalezen", "Přihlášení účtu")
+            return
+        try:
+            account_login(exe, a)
+        except Exception as e:
+            log(f"přihlášení účtu {a['name']}: {e}")
+            return
+
+        def poll():  # počkat na dokončení přihlášení v prohlížeči (max. 5 min)
+            for _ in range(60):
+                time.sleep(5)
+                st = account_status(exe, a)
+                if st["ok"]:
+                    self.acc_status[a["name"]] = st
+                    log(f"účet Claude {a['name']}: přihlášen ({st['label']})")
+                    self.notify(f"{a['name']}: {st['label']}", "Účet Claude přihlášen")
+                    break
+            self.kick.set()
+            if after:
+                after()
+        threading.Thread(target=poll, daemon=True).start()
+
+    def refresh_accounts(self):
+        def run():
+            exe = self.claude or find_claude()
+            for a in claude_accounts():
+                self.acc_status[a["name"]] = account_status(exe, a)
+            self.kick.set()
+        threading.Thread(target=run, daemon=True).start()
 
     def check_running(self):
         r = self.running
-        limit = int(config().get("task_timeout_min", 20)) * 60
+        limit = int(config().get("task_timeout_min", 40)) * 60
         if r["proc"].poll() is None:
             if time.time() - r["started"] > limit:
                 self.stop_task(f"překročen časový limit {limit // 60} min")
@@ -1107,9 +1414,32 @@ class Watcher:
         login = re.search(r"Not logged in|Please run /login|Invalid API key|OAuth token has expired", out)
         if login and not left and r["proc"].returncode:
             left = [t]  # agent se vůbec nespustil – odpověď ❌ i tak
+        if (not r["reason"] and not login and LIMIT_RE.search(out[-2500:])
+                and (r["proc"].returncode or left)):  # došel limit využití – zeptat se, jak pokračovat
+            self.on_limit(r, t, out, mins)
+            return
+        if r["reason"] and not login:
+            # přerušeno ikonou (časový limit / Zastavit úkol): vždy odpovědět – stav úkolu mohl mezitím změnit
+            # zadavatel (přepsal komentář, dopsal „pokračuj“), takže podle word_list_tasks nejde poznat, že
+            # agent nedokončil. Značka ⏸ vlákno neuzavře: další zpráva zadavatele („pokračuj“) je nový úkol.
+            kept = {"excel": "v logu ClaudeLog", "ppt": "v logu změn (lze vrátit ppt_undo_last)"}.get(
+                t.get("app"), "jako sledované změny")
+            during = self._written_during(t, r["started"])
+            try:
+                self.reply(t, f"⏸ {t['agent']}: úkol přerušen ({r['reason']}) po {mins:.0f} min. Rozpracované změny "
+                              f"zůstaly {kept}. Pro pokračování odpovězte do vlákna, např. „pokračuj“"
+                              + (f" (zprávu „{during[:60]}“ napsanou během práce agent neviděl – zopakujte ji)"
+                                 if during else "") + ".")
+            except Exception as e:
+                log(f"odpověď ⏸ se nepodařilo zapsat: {str(e)[:120]}")
+            log(f"⏸ přerušeno ({r['reason']}) po {mins:.1f} min: {t['doc']} – {t['request'][:80]}")
+            self.notify(f"{t['doc']}: {r['reason']} – odpovězte „pokračuj“ ve vlákně", "Úkol přerušen")
+            self.last_done = "poslední úkol přerušen"
+            return
         if left:  # agent neodpověděl ✅/❓/❌
             why = r["reason"] or (
-                "Claude Code na tomto počítači není přihlášený – v terminálu spusťte claude a zadejte /login"
+                f"Claude Code není přihlášený (účet {active_account()['name']}) – v ikoně Office-Live zvolte "
+                "Účet Claude → Přihlásit"
                 if login else
                 f"{dict(AGENTS_AI)[agent_ai()].split(' (')[0]} skončil s kódem {r['proc'].returncode}")
             try:
@@ -1126,6 +1456,24 @@ class Watcher:
             log(f"✅ hotovo za {mins:.1f} min: {t['doc']} – {t['request'][:80]}")
             self.notify(f"{t['doc']}: {t['request'][:100]}", f"{t['agent']}: úkol hotový")
             self.last_done = f"poslední úkol hotov {datetime.now():%H:%M}"
+
+    def _written_during(self, t, started) -> str:
+        """Text zprávy zadavatele, kterou napsal do vlákna během práce agenta (agent ji neviděl), jinak ""."""
+        if t.get("app") in ("excel", "ppt"):
+            return ""
+        try:
+            head = t["comment_text"][:30]
+            now = [x for x in self.word.call("word_list_tasks", doc=t["path"], include_done=True)
+                   if isinstance(x, dict) and (x.get("comment") == t.get("comment")
+                                               or x["comment_text"].startswith(head))]
+            if not now:
+                return ""
+            old = len(t.get("thread") or [])
+            new = [m for m in now[0]["thread"][old:]
+                   if m["author"] != t["agent"] and (m.get("text") or "").strip()]
+            return new[-1]["text"].strip() if new else ""
+        except Exception:
+            return ""
 
     def stop_task(self, reason="zastaveno uživatelem"):
         r = self.running
@@ -1494,6 +1842,47 @@ def main():
     ai_menu = Menu(*[Item(ai_item_label(a, label), set_ai(a), checked=(lambda a: lambda i: agent_ai() == a)(a),
                           radio=True) for a, label in AGENTS_AI])
 
+    # Účet Claude: více přihlášených účtů (každý vlastní CLAUDE_CONFIG_DIR) – přepnutí ručně i po vyčerpání limitu
+    def pick_acc(name: str):
+        def handler(icon, item):
+            save_config(claude_account=name)
+            log(f"účet Claude: {name}")
+            w.kick.set()
+        return handler
+
+    def acc_label(a):
+        def f(i):
+            st = w.acc_status.get(a["name"])
+            return a["name"] + (f" – {st['label']}" if st else "") + (" (~/.claude)" if not a.get("dir") else "")
+        return f
+
+    def remove_acc(icon, item):
+        cur = active_account()
+        if cur.get("dir"):
+            save_config(claude_accounts=[a for a in (config().get("claude_accounts") or [])
+                                         if isinstance(a, dict) and a.get("name") != cur["name"]],
+                        claude_account="")
+            log(f"účet Claude odebrán ze seznamu: {cur['name']} (složka {cur['dir']} zůstala)")
+
+    def acc_items():
+        for a in claude_accounts():
+            yield Item(acc_label(a), pick_acc(a["name"]),
+                       checked=(lambda n: lambda i: active_account()["name"] == n)(a["name"]), radio=True)
+        yield Menu.SEPARATOR
+        yield Item("Přidat účet Claude…", lambda icon, item: w.add_account())
+        yield Item(lambda i: f"Přihlásit účet {active_account()['name']}…",
+                   lambda icon, item: w.login_account(active_account()))
+        if active_account().get("dir"):
+            yield Item(lambda i: f"Odebrat účet {active_account()['name']} ze seznamu", remove_acc)
+        yield Item("Zjistit stav přihlášení", lambda icon, item: w.refresh_accounts())
+
+    acc_menu = Menu(lambda: tuple(acc_items()))
+
+    def acc_main_label(i):
+        a = active_account()
+        st = w.acc_status.get(a["name"])
+        return "Účet Claude: " + a["name"] + (" ⚠ nepřihlášen" if st and not st["ok"] else "")
+
     # Aplikace: které aplikace ikona hlídá (Word, na Windows i Excel a PowerPoint)
     def toggle_app(app: str):
         def handler(icon, item):
@@ -1564,6 +1953,9 @@ def main():
         Item(lambda i: "Aplikace: " + " + ".join(n for a, n, _ in APPS if app_on(a)), apps_menu,
              visible=len(APPS) > 1),
         Item(lambda i: "AI agent: " + ai_name(), ai_menu),
+        Item(acc_main_label, acc_menu, visible=lambda i: agent_ai() == "claude" and not config().get("ssh_host")),
+        Item("⚠ Došel limit – vybrat, jak pokračovat…", lambda icon, item: w.ask_limit(),
+             visible=lambda i: bool(w.limit) and not w.limit.get("asking") and not w.resume_at),
         Item(lambda i: "Oprávnění agenta: " + dict(ACCESS)[access_level()], access_menu),
         Item(lambda i: "Model: " + dict(MODELS).get(config().get("model") or "", config().get("model")).split(" –")[0],
              model_menu, visible=lambda i: agent_ai() == "claude"),
