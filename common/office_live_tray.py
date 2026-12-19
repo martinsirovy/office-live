@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.4.3"
+__version__ = "2.4.4"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -153,6 +153,18 @@ ACCOUNTS_DIR = os.path.join(os.path.expanduser("~"), ".claude-accounts")
 # Klíč API (Console, platba za použití) v proměnné ANTHROPIC_API_KEY má v Claude Code přednost před přihlášením
 # účtem – proto je to samostatný „účet“ a u účtů s přihlášením (předplatné Pro / Team) se klíč z prostředí odebere.
 API_ACCOUNT = "API klíč (Console)"
+# Klíč API běží ve vlastní složce bez přihlášení: přihlášení claude.ai (např. Team v ~/.claude) má v Claude Code
+# přednost i před ANTHROPIC_API_KEY (ověřeno 2026-12-19: authMethod claude.ai, apiKeySource ANTHROPIC_API_KEY).
+API_DIR = os.path.join(ACCOUNTS_DIR, "api")
+
+
+def ensure_account_dir(d: str):
+    """Složka účtu; globální pokyny CLAUDE.md z ~/.claude se do ní při prvním použití zkopírují."""
+    os.makedirs(d, exist_ok=True)
+    src = os.path.join(os.path.expanduser("~"), ".claude", "CLAUDE.md")
+    dst = os.path.join(d, "CLAUDE.md")
+    if os.path.exists(src) and not os.path.exists(dst):
+        shutil.copyfile(src, dst)
 
 
 def api_key() -> str:
@@ -174,7 +186,7 @@ def claude_accounts() -> list:
     if not any(not a.get("dir") for a in acc):
         acc.insert(0, {"name": "Výchozí", "dir": ""})
     if api_key():
-        acc.append({"name": API_ACCOUNT, "dir": "", "api": True})
+        acc.append({"name": API_ACCOUNT, "dir": API_DIR, "api": True})
     return acc
 
 
@@ -189,7 +201,9 @@ def account_env(a: dict, base: dict | None = None) -> dict:
     env = dict(os.environ if base is None else base)
     env.pop("CLAUDE_CONFIG_DIR", None)
     if a.get("api"):
+        ensure_account_dir(API_DIR)
         env["ANTHROPIC_API_KEY"] = api_key()
+        env["CLAUDE_CONFIG_DIR"] = API_DIR
         return env
     env.pop("ANTHROPIC_API_KEY", None)  # jinak by Claude Code místo přihlášeného účtu použil klíč API
     env.pop("ANTHROPIC_AUTH_TOKEN", None)
@@ -198,8 +212,45 @@ def account_env(a: dict, base: dict | None = None) -> dict:
     return env
 
 
-def account_status(exe: str | None, a: dict) -> dict:
-    """Stav přihlášení účtu: {"ok": bool, "label": e-mail / organizace / důvod}."""
+def account_probe(exe: str, a: dict) -> dict | None:
+    """Krátký dotaz (haiku, bez nástrojů a pokynů) – zjistí vyčerpaný limit / kredit. Při vyčerpaném limitu nic
+    nespotřebuje (odmítne ho už API), jinak stojí jen pár tokenů."""
+    kw = {"creationflags": 0x08000000} if IS_WIN else {}
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        r = subprocess.run([exe, "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                            "--no-session-persistence", "--output-format", "json", "--system-prompt", "Reply with OK.",
+                            "OK?"], env=account_env(a), capture_output=True, timeout=90, cwd=STATE, **kw)
+        out = r.stdout.decode("utf-8", "replace")
+        d = json.loads(out[out.find("{"):] if "{" in out else "{}")
+    except Exception as e:
+        log(f"kontrola účtu {a['name']}: {str(e)[:120]}")
+        return None
+    if not d.get("is_error"):
+        return {"limit": False}
+    msg = str(d.get("result") or d.get("api_error") or "chyba")
+    if d.get("api_error") == "usage_limit_reached" or LIMIT_RE.search(msg):
+        return {"limit": True, "msg": msg, "reset": limit_reset(msg)}
+    return {"error": msg[:120]}
+
+
+def account_status(exe: str | None, a: dict, probe: bool = True) -> dict:
+    """Stav účtu: {"ok", "label", "checked", ["limit", "reset"]}; probe = ověřit i limit využití dotazem."""
+    st = _account_status(exe, a)
+    if st["ok"] and probe and exe:
+        p = account_probe(exe, a)
+        if p and p.get("limit"):
+            when = f", obnoví se {datetime.fromtimestamp(p['reset']):%d.%m. %H:%M}" if p.get("reset") else ""
+            credit = "credit balance" in p.get("msg", "").lower()
+            st = {"ok": False, "limit": True, "reset": p.get("reset"), "msg": p.get("msg", ""),
+                  "label": "došel kredit API (console.anthropic.com)" if credit else f"vyčerpaný limit{when}"}
+        elif p and p.get("error"):
+            st = {"ok": False, "label": "nefunguje: " + p["error"]}
+    st["checked"] = time.time()
+    return st
+
+
+def _account_status(exe: str | None, a: dict) -> dict:
     if not exe:
         return {"ok": False, "label": "Claude Code nenalezen"}
     kw = {"creationflags": 0x08000000} if IS_WIN else {}
@@ -222,11 +273,7 @@ def account_status(exe: str | None, a: dict) -> dict:
 def account_login(exe: str, a: dict):
     """Otevře okno terminálu s `claude auth login` pro účet (přihlášení dokončí uživatel v prohlížeči)."""
     if a.get("dir"):
-        os.makedirs(a["dir"], exist_ok=True)
-        src = os.path.join(os.path.expanduser("~"), ".claude", "CLAUDE.md")  # globální pokyny i pro tento účet
-        dst = os.path.join(a["dir"], "CLAUDE.md")
-        if os.path.exists(src) and not os.path.exists(dst):
-            shutil.copyfile(src, dst)
+        ensure_account_dir(a["dir"])
     if IS_WIN:
         # Účet se předá prostředím (CLAUDE_CONFIG_DIR, bez ANTHROPIC_API_KEY). Příkaz jako řetězec: seznam by
         # subprocess převedl na \"…\" a cmd by ho nepochopil (2.4.1/2.4.2 – otevřelo se jen prázdné okno s chybou).
@@ -240,7 +287,7 @@ def account_login(exe: str, a: dict):
 
 
 # hlášky Claude Code / Codex při vyčerpání limitu (5hodinového, týdenního, kvóty API)
-LIMIT_RE = re.compile(r"usage limit|hit your (?:usage )?limit|limit reached|limit will reset|out of (?:extra )?usage|"
+LIMIT_RE = re.compile(r"usage limit|usage_limit_reached|hit your (?:[\w-]+ )?limit|limit reached|limit will reset|out of (?:extra )?usage|"
                       r"rate[ _-]?limit(?:ed)?|quota exceeded|insufficient_quota|try again at \d|"
                       r"credit balance is too low", re.I)
 
@@ -900,7 +947,8 @@ class Watcher:
         self.claude = find_claude()
         self.codex = find_codex()
         self.last_done = ""
-        self.acc_status: dict = {}    # jméno účtu Claude → {"ok", "label"}
+        self.acc_status: dict = {}    # jméno účtu Claude → {"ok", "label", "checked", ["limit", "reset"]}
+        self.acc_checking = False
         self.limit = None             # došel limit: {"task", "reset", "who", "asking"} – nové úkoly se nespouští
         self.resume_at = 0.0          # „počkat“: kdy úkol po limitu znovu spustit
         self.remote = Remote()
@@ -963,6 +1011,7 @@ class Watcher:
         while not self.stop.is_set():
             try:
                 self.tick()
+                self.account_overlay()
             except Exception as e:
                 self.level, self.status = "error", f"chyba: {str(e)[:80]}"
                 log("chyba ve smyčce: " + traceback.format_exc())
@@ -1279,6 +1328,9 @@ class Watcher:
         self.last_done = "poslední úkol přerušen – došel limit"
         self.limit = {"task": t, "reset": reset, "who": who, "ai": ai, "account": r.get("account", ""),
                       "asking": False}
+        if ai == "claude" and r.get("account"):
+            self.acc_status[r["account"]] = {"ok": False, "limit": True, "reset": reset, "checked": time.time(),
+                                             "label": "vyčerpaný limit" + (f", obnoví se {datetime.fromtimestamp(reset):%d.%m. %H:%M}" if reset else "")}
         self.resume_at = 0.0
         self.ask_limit()
 
@@ -1395,8 +1447,8 @@ class Watcher:
         def poll():  # počkat na dokončení přihlášení v prohlížeči (max. 5 min)
             for _ in range(60):
                 time.sleep(5)
-                st = account_status(exe, a)
-                if st["ok"]:
+                if account_status(exe, a, probe=False)["ok"]:
+                    st = account_status(exe, a)
                     self.acc_status[a["name"]] = st
                     log(f"účet Claude {a['name']}: přihlášen ({st['label']})")
                     self.notify(f"{a['name']}: {st['label']}", "Účet Claude přihlášen")
@@ -1406,13 +1458,42 @@ class Watcher:
                 after()
         threading.Thread(target=poll, daemon=True).start()
 
-    def refresh_accounts(self):
+    def refresh_accounts(self, accounts: list | None = None):
+        if self.acc_checking:
+            return
+        self.acc_checking = True
+
         def run():
-            exe = self.claude or find_claude()
-            for a in claude_accounts():
-                self.acc_status[a["name"]] = account_status(exe, a)
-            self.kick.set()
+            try:
+                exe = self.claude or find_claude()
+                for a in accounts or claude_accounts():
+                    self.acc_status[a["name"]] = account_status(exe, a)
+            finally:
+                self.acc_checking = False
+                self.kick.set()
         threading.Thread(target=run, daemon=True).start()
+
+    def account_overlay(self):
+        """Vybraný účet Claude nefunguje (nepřihlášen, vyčerpaný limit) → ikona červeně; průběžná kontrola účtu."""
+        if self.limit:  # došel limit během úkolu – čeká se na rozhodnutí / na obnovení
+            if self.level == "waiting":
+                self.level = "error"
+            return
+        if agent_ai() != "claude" or config().get("ssh_host"):
+            return
+        a = active_account()
+        st = self.acc_status.get(a["name"])
+        now = time.time()
+        if st and not self.running:
+            every = int(config().get("account_check_minutes", 60))
+            due = (st.get("reset") and now > st["reset"] + 60) or \
+                  (not st["ok"] and now - st.get("checked", now) > 900) or \
+                  (st["ok"] and every > 0 and now - st.get("checked", now) > every * 60)
+            if due:
+                self.refresh_accounts([a])
+        if st and not st["ok"] and not self.running and self.level in ("watching", "idle", "waiting"):
+            self.level = "error"
+            self.status = f"účet Claude „{a['name']}“: {st['label']} – menu Účet Claude"
 
     def check_running(self):
         r = self.running
@@ -1889,7 +1970,7 @@ def main():
         def handler(icon, item):
             save_config(claude_account=name)
             log(f"účet Claude: {name}")
-            w.kick.set()
+            w.refresh_accounts([a for a in claude_accounts() if a["name"] == name])
         return handler
 
     def acc_label(a):
@@ -1900,7 +1981,7 @@ def main():
 
     def remove_acc(icon, item):
         cur = active_account()
-        if cur.get("dir"):
+        if cur.get("dir") and not cur.get("api"):
             save_config(claude_accounts=[a for a in (config().get("claude_accounts") or [])
                                          if isinstance(a, dict) and a.get("name") != cur["name"]],
                         claude_account="")
@@ -1917,7 +1998,7 @@ def main():
                 st = w.acc_status.get(a["name"])
                 yield Item(f"Přihlásit účet {a['name']}…" + (" (znovu)" if st and st["ok"] else ""),
                            (lambda acc: lambda icon, item: w.login_account(acc))(a))
-        if active_account().get("dir"):
+        if active_account().get("dir") and not active_account().get("api"):
             yield Item(lambda i: f"Odebrat účet {active_account()['name']} ze seznamu", remove_acc)
         yield Item("Zjistit stav přihlášení", lambda icon, item: w.refresh_accounts())
 
@@ -1926,7 +2007,8 @@ def main():
     def acc_main_label(i):
         a = active_account()
         st = w.acc_status.get(a["name"])
-        return "Účet Claude: " + a["name"] + (" ⚠ nepřihlášen" if st and not st["ok"] else "")
+        return "Účet Claude: " + a["name"] + ((" ⚠ vyčerpaný limit" if st.get("limit") else " ⚠ " + st["label"][:40])
+                                              if st and not st["ok"] else "")
 
     # Aplikace: které aplikace ikona hlídá (Word, na Windows i Excel a PowerPoint)
     def toggle_app(app: str):
