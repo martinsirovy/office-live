@@ -186,7 +186,7 @@ stejně jako limit.
 **Kontrola účtu a barva ikony (od 2.4.4).** Ikona ověřuje vybraný účet krátkým dotazem (model Haiku, bez
 nástrojů; při vyčerpaném limitu nic nestojí) – po spuštění, po výběru účtu, každou hodinu (`account_check_minutes`
 v config.json, 0 = vypnuto) a po čase obnovení limitu. Když účet nefunguje (nepřihlášen, vyčerpaný limit, došlý
-kredit), ikona svítí **červeně** a menu ukazuje *Účet Claude: … ⚠* s důvodem a časem obnovení. Klíč API běží
+kredit), ikona je celá **červená** s vykřičníkem a menu ukazuje *Účet Claude: … ⚠* s důvodem a časem obnovení. Klíč API běží
 ve vlastní složce `~/.claude-accounts/api` – přihlášení claude.ai v `~/.claude` by jinak mělo přednost i před klíčem.
 
 **Oprávnění agenta** spuštěného z ikony (menu → *Oprávnění agenta*, platí od dalšího úkolu):

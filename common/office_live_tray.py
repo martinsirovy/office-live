@@ -1680,14 +1680,20 @@ def make_icon(level: str):
     s = 64
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    img.paste(_rainbow(s), (0, 0), _rounded_mask(s))  # duhový přechod (odlišení od modrých ikon jiných aplikací)
+    if level == "error":  # nefunguje (účet bez limitu / nepřihlášen, chyba) – celá ikona červená, v liště je vidět
+        img.paste(Image.new("RGBA", (s, s), COLORS["error"] + (255,)), (0, 0), _rounded_mask(s))
+    else:
+        img.paste(_rainbow(s), (0, 0), _rounded_mask(s))  # duhový přechod (odlišení od modrých ikon jiných aplikací)
     try:
         font = ImageFont.truetype("arialbd.ttf" if IS_WIN else "/System/Library/Fonts/Helvetica.ttc", 40)
     except Exception:
         font = ImageFont.load_default()
     d.text((s // 2 - 2, s // 2 - 4), "O", fill="white", font=font, anchor="mm")
     c = COLORS.get(level, COLORS["idle"])
-    d.ellipse((s - 28, s - 28, s - 2, s - 2), fill=c, outline="white", width=3)
+    if level == "error":
+        d.text((s - 15, s - 16), "!", fill="white", font=font.font_variant(size=30) if hasattr(font, "font_variant") else font, anchor="mm")
+    else:
+        d.ellipse((s - 28, s - 28, s - 2, s - 2), fill=c, outline="white", width=3)
     if level == "paused":
         d.rectangle((s - 20, s - 21, s - 17, s - 9), fill="white")
         d.rectangle((s - 13, s - 21, s - 10, s - 9), fill="white")
